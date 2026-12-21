@@ -4,25 +4,44 @@ Basic working rules for anyone (human or coding agent) changing this repository.
 
 ## Project
 
-LM05 chart QA research code: Qwen2.5-VL-3B-Instruct inference (`model/`), configuration A
-(`pipelines/direct.py`), configuration D (`pipelines/fixed.py`) and a model server (`serve.py`).
-See README.md for how to run.
+ChartLens studies numeric question answering on Vietnamese bar charts.
+Read [V7 scope and team roles](docs/requirements.md) before changing a pipeline.
+Consult the [original V7 plan](docs/LM05-Phan-cong-V7.pdf) for task details and acceptance criteria.
+Check the [registry](src/chartlens/pipelines/__init__.py) for available configurations
+and the [README](README.md) for run commands. The V7 plan covers A–D.
 
 ## Experimental integrity
 
 - All settings live in `configs/default.yaml`. Do not hard-code paths, model names or decoding values.
-- Decoding stays greedy. Do not change `model.*`, prompts or parsing after the dev split is frozen.
-  If a change is unavoidable, use a new run name and rerun every affected configuration.
-- Pipelines never read gold answers. Every record is keyed by `qid`.
+- Follow the [experiment protocol](docs/experiment.md). Keep source tables disjoint across dev
+  and test. Tune on dev only. Freeze IDs, labels, model revision, greedy decoding, prompts,
+  tool settings, budgets, parsing and scoring before test. If a change is unavoidable,
+  use a new run name and rerun every affected configuration.
+- Use only the Vietnamese image and question for inference. Keep gold answers, table data,
+  chart type, printed-label flags and other configurations' predictions out of model and tool inputs.
+- Write one prediction per `(id, config)`. Preserve string IDs. `Sample.qid` is the internal alias.
 - A failure is a record with `prediction: null` and a specific `stop_reason`, never a skipped question.
-- No silent fallbacks. For example, D does not fall back to A, and a tool failure is reported as such.
-- Do not edit or delete files in `runs/` by hand; rerun instead.
+- Never substitute another configuration's answer. Resume missing rows only and preserve
+  recorded failures. Do not edit or delete files in `runs/` by hand.
+
+## Configuration rules
+
+- A answers directly with no tools. B and C share the loop, base instructions, limits and
+  retry rules. Allow immediate answers. Enforce C's crop/zoom-only permissions in code.
+- B and D use the same five vision functions. D calls `read_value_label` before measuring.
+  Only `missing` and `ambiguous` trigger interpolation. A valid zero is an answer.
+- Count each model turn, including corrections. Count executed tools even on failure.
+  Log rejected requests separately. Keep raw outputs and enough trace data to diagnose errors.
 
 ## Interfaces
 
-- Stable interfaces: `load_model` / `ask` / `chat`, record keys in `schema.RECORD_DEFAULTS`,
-  the toolkit contract in `toolkit.py`, the `questions.jsonl` format, `pipelines.build_pipeline`.
-- Changing one of them must be agreed first and documented in README.md in the same change.
+- Follow the [V7 interfaces](docs/interfaces.md) when changing the loader, shared model API,
+  toolkit, agent, runner or evaluator. New question files contain only `id`, `image` and `question`.
+- Preserve `load_model` / `ask` / `chat`, `pipelines.build_pipeline`, `schema.RECORD_DEFAULTS`
+  and compatibility aliases. The runner maps internal counts to `model_calls` and
+  `tool_calls`. Use `latency_ms` for V7 reporting.
+- Agree on shared interface changes first. Update README.md, the affected docs and tests
+  in the same change.
 
 ## Code
 

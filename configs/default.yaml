@@ -14,8 +14,9 @@ model:
   max_new_tokens: 64          # decoding is always greedy (do_sample=False)
 
 data:
-  questions: data/questions.jsonl   # no gold answers inside
-  image_root: data/images
+  dataset: ChartBench-VI
+  questions: data/{split}/questions.jsonl
+  image_root: data/{split}/images
 
 backend: remote               # all runs call the shared server; the server itself loads the model
 server:                       # url from env CHARTLENS_URL (or set here), token from env CHARTLENS_TOKEN

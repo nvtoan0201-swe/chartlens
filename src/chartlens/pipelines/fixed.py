@@ -1,7 +1,7 @@
 """Configuration D: fixed pipeline.
 
 Qwen extracts keywords once, then the toolkit functions run in a fixed order:
-read text -> legend color -> find bar -> measure value along the axis.
+read text -> legend color -> find bar -> read label -> measure only if missing or ambiguous.
 No retries and no fallback to A: a failing step ends the question with
 stop_reason `not_found:<step>`, `not_implemented:<step>` or `tool_error:<step>`.
 """
@@ -9,14 +9,15 @@ stop_reason `not_found:<step>`, `not_implemented:<step>` or `tool_error:<step>`.
 from __future__ import annotations
 
 import dataclasses
+import math
 from pathlib import Path
 
 from PIL import Image
 
 from chartlens import prompts
-from chartlens.model.parsing import parse_keywords
+from chartlens.model.parsing import validate_keywords
 from chartlens.schema import Sample
-from chartlens.toolkit import ToolNotFound
+from chartlens.toolkit import ToolNotFound, resolve_tool
 
 
 class FixedPipeline:
@@ -31,43 +32,60 @@ class FixedPipeline:
     def __call__(self, sample: Sample) -> dict:
         image = sample.load_image()
         raw = self.model.ask(image, prompts.KEYWORDS.format(question=sample.question))
-        keywords = parse_keywords(raw)
-        trace = {"keywords": keywords}
-        result = {"raw_output": raw, "num_model_calls": 1, "trace": trace}
+        keywords, validation = validate_keywords(raw)
+        steps = []
+        trace = {"keywords": keywords, "validation": validation, "steps": steps}
+        result = {"raw_output": raw, "num_model_calls": 1, "num_tool_calls": 0, "trace": trace}
         if keywords is None:
             return {**result, "stop_reason": "keyword_parse_failed"}
 
-        calls = 0
-        step = "read_text"
+        def call(name, *args):
+            func = resolve_tool(self.tools, name)
+            event = {"tool": name, "executed": False}
+            steps.append(event)
+            if not callable(func):
+                raise NotImplementedError(name)
+            event["executed"] = True
+            event["status"] = "ok"
+            result["num_tool_calls"] += 1
+            return func(image, *args)
+
         try:
-            ocr = self.tools.read_text(image)
-            calls += 1
+            ocr = call("read_text")
             trace["ocr"] = _jsonable(ocr)
 
-            step = "legend_color"
             color = None
             if keywords["series"] is not None:  # single-series charts have no legend
-                color = self.tools.legend_color(image, ocr, keywords["series"])
-                calls += 1
+                color = call("get_color", ocr, keywords["series"])
             trace["color"] = list(color) if color else None
 
-            step = "find_bar"
-            bar = self.tools.find_bar(image, ocr, keywords["category"], color)
-            calls += 1
+            bar = call("locate_bar", ocr, keywords["category"], color)
             trace["bar"] = _jsonable(bar)
             trace["bar_image"] = self._save(getattr(bar, "annotated", None), sample.qid)
 
-            step = "measure_value"
-            value = float(self.tools.measure_value(image, ocr, bar))
-            calls += 1
-        except ToolNotFound as e:
-            return {**result, "num_tool_calls": calls, "stop_reason": f"not_found:{step}", "error": str(e)}
-        except NotImplementedError as e:
-            return {**result, "num_tool_calls": calls, "stop_reason": f"not_implemented:{step}", "error": str(e)}
+            label = call("read_value_label", ocr, bar)
+            status = label["status"]
+            trace["label_status"] = status
+            if status == "success":
+                value = label["value"]
+            elif status in ("missing", "ambiguous"):
+                value = call("measure_value", ocr, bar)
+            else:
+                raise ValueError(label.get("error") or f"invalid label status: {status}")
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError("expected a finite numeric value")
+            trace["value_source"] = steps[-1]["tool"]
+            trace["value"] = float(value)
         except Exception as e:
-            return {**result, "num_tool_calls": calls, "stop_reason": f"tool_error:{step}", "error": repr(e)}
+            reason = "tool_error"
+            if isinstance(e, ToolNotFound):
+                reason = "not_found"
+            elif isinstance(e, NotImplementedError):
+                reason = "not_implemented"
+            steps[-1].update(status=reason, error=str(e))
+            return {**result, "stop_reason": f"{reason}:{steps[-1]['tool']}", "error": repr(e)}
 
-        return {**result, "prediction": value, "num_tool_calls": calls, "stop_reason": "answered"}
+        return {**result, "prediction": float(value), "stop_reason": "answered"}
 
     def _save(self, image, qid: str) -> str | None:
         if image is None or self.artifact_dir is None:
