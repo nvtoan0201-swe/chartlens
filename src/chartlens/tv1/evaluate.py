@@ -2,41 +2,19 @@
 
 import argparse
 from collections import defaultdict
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 import json
-import math
 from pathlib import Path
-import re
+import sys
 from statistics import mean
 
 import numpy as np
 
+from .answers import number, parse_answer
+from .report import write_report
+from .trace import audit_calls
+
 CONFIGS = "ABCD"
-
-
-def number(raw, decimal_mark="."):
-    """Accept one finite number in question units. Never infer scale from gold."""
-    if isinstance(raw, bool) or raw is None:
-        return None
-    if isinstance(raw, str):
-        text = raw.strip().replace("−", "-").removesuffix("%").strip()
-        if decimal_mark not in (".", ","):
-            raise ValueError("Expected a dot or comma decimal separator")
-        for mark in (decimal_mark, "," if decimal_mark == "." else "."):
-            group = "," if mark == "." else "."
-            sep = re.escape(group)
-            point = re.escape(mark)
-            integer = rf"(?:[1-9]\d{{0,2}}(?:{sep}\d{{3}})+|\d+)"
-            if re.fullmatch(rf"[+-]?(?:{integer}(?:{point}\d+)?|{point}\d+)(?:[eE][+-]?\d+)?", text):
-                raw = text.replace(group, "").replace(mark, ".")
-                break
-        else:
-            return None
-    try:
-        result = Decimal(str(raw))
-    except InvalidOperation:
-        return None
-    return result if result.is_finite() and math.isfinite(float(result)) else None
 
 
 def correct(pred, gold):
@@ -107,17 +85,25 @@ def summarize(rows):
     tables = defaultdict(list)
     for row in rows:
         tables[row["table_id"]].append(row["correct"])
+    verified = [r for r in rows if r["tool_calls"] is not None]
+    used = sum(r["tool_calls"] > 0 for r in verified)
+    missing = sum(r["prediction"] is None for r in rows)
+    table_scores = [mean(v) for v in tables.values()]
     return {
         "n": len(rows), "tables": len(tables),
+        "correct_n": sum(r["correct"] for r in rows),
+        "table_accuracy_sum": sum(table_scores),
         "micro_acc5": average(r["correct"] for r in rows),
-        "macro_acc5": average(mean(v) for v in tables.values()),
+        "macro_acc5": average(table_scores),
         "mre": average(r["relative_error"] for r in rows),
         "mre_n": sum(r["relative_error"] is not None for r in rows),
-        "missing_rate": average(r["prediction"] is None for r in rows),
+        "missing_n": missing, "missing_rate": missing / len(rows),
+        "latency_n": sum(r["latency_ms"] is not None for r in rows),
         "mean_latency_ms": average(r["latency_ms"] for r in rows),
-        "mean_model_calls": average(r["model_calls"] for r in rows),
-        "mean_tool_calls": average(r["tool_calls"] for r in rows),
-        "tool_use_rate": average(r["tool_calls"] > 0 for r in rows if r["tool_calls"] is not None),
+        "verified_n": len(verified),
+        "mean_model_calls": average(r["model_calls"] for r in verified),
+        "mean_tool_calls": average(r["tool_calls"] for r in verified),
+        "tool_use_n": used, "tool_use_rate": used / len(verified) if verified else None,
     }
 
 
@@ -140,32 +126,31 @@ def paired_bootstrap(rows, left, right, draws, seed):
             "macro": interval((diffs / sizes).mean(), macro)}
 
 
-def evaluate(gold, records, configs="ABCD", draws=5000, seed=42, decimal_mark="."):
+def evaluate(gold, records, configs="ABCD", draws=5000, seed=42, decimal_mark=".", strict_trace=False):
     if draws <= 0:
         raise ValueError("Bootstrap draws must be positive")
     by_config, report = {}, {}
     direct_normalizations = []
+    issues = []
     for config in configs:
         items = by_config[config] = {}
         for qid, target in gold.items():
             rec = records[qid, config]
             y = number(target["answer"])
-            pred = number(rec["prediction"], decimal_mark)
-            if rec.get("status") == "failed" or rec.get("stop_reason") not in (None, "answered"):
-                pred = None
-            elif config == "A" and pred is not None and rec.get("raw_output"):
-                # A returns a direct answer. The legacy runner strips decimal commas.
-                # D's raw response is keyword JSON and must never supply a prediction.
-                raw = str(rec["raw_output"]).strip().rstrip(".")
-                parsed = number(raw, decimal_mark)
-                if parsed is None and len(re.findall(r"\d+(?:[.,]\d+)*", raw)) > 1:
-                    final = re.search(r"\b(?:answer|is|đáp án|là)\b\s*[:=]?\s*(\S+)$", raw, re.I)
-                    parsed = number(final[1], decimal_mark) if final else None
-                elif parsed is None:
-                    parsed = pred
+            unit = target.get("unit") or ""
+            failed = rec.get("status") == "failed" or rec.get("stop_reason") not in (None, "answered")
+            pred = None if failed else parse_answer(rec["prediction"], unit, decimal_mark)
+            if config == "A" and pred is not None and rec.get("raw_output"):
+                # Only A returns its numeric answer directly in raw_output.
+                parsed = parse_answer(rec["raw_output"], unit, decimal_mark)
                 if parsed != pred:
                     direct_normalizations.append(qid)
                     pred = parsed
+            models, tools, issue = audit_calls(rec, config)
+            if issue:
+                if strict_trace:
+                    raise ValueError(f"Trace check failed for {qid}/{config}: {issue}")
+                issues.append({"id": qid, "config": config, "reason": issue})
             latency = rec.get("latency_ms")
             if latency is None and rec.get("latency_s") is not None:
                 latency = rec["latency_s"] * 1000
@@ -173,8 +158,7 @@ def evaluate(gold, records, configs="ABCD", draws=5000, seed=42, decimal_mark=".
                 "table_id": target["table_id"], "kind": target["chart_type"],
                 "prediction": pred, "correct": correct(pred, y),
                 "relative_error": abs((pred - y) / y) if pred is not None and y else None,
-                "model_calls": rec.get("model_calls", rec.get("num_model_calls")),
-                "tool_calls": rec.get("tool_calls", rec.get("num_tool_calls")),
+                "model_calls": models, "tool_calls": tools,
                 "latency_ms": latency,
             }
         kinds = sorted({r["kind"] for r in items.values()})
@@ -189,6 +173,8 @@ def evaluate(gold, records, configs="ABCD", draws=5000, seed=42, decimal_mark=".
             disagreements[f"only_{left}_correct"] = [
                 q for q in gold if by_config[left][q]["correct"] and not by_config[right][q]["correct"]]
     return {"metrics": report, "comparisons": comparisons, "disagreements_AB": disagreements,
+            "trace_issues": issues,
+            "scoring": {"decimal_mark": decimal_mark, "strict_trace": strict_trace},
             "normalized_direct_ids": direct_normalizations,
             "bootstrap": {"draws": draws, "seed": seed, "unit": "table_id"}}
 
@@ -202,12 +188,15 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--draws", type=int, default=5000)
     p.add_argument("--decimal-mark", choices=[".", ","], default=".")
+    p.add_argument("--strict-trace", action="store_true", help="Stop on any unverified call counts")
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     gold, records = load_pairs(args.answers, args.predictions, args.configs, args.limit)
-    report = evaluate(gold, records, args.configs, args.draws, args.seed, args.decimal_mark)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+    report = evaluate(gold, records, args.configs, args.draws, args.seed, args.decimal_mark, args.strict_trace)
+    write_report(report, args.out)
+    if report["trace_issues"]:
+        print(f"Warning: {len(report['trace_issues'])} unverified rows excluded from call statistics. "
+              "See trace_issues in the report.", file=sys.stderr)
     for name, summary in report["metrics"].items():
         print(name, summary["overall"])
 

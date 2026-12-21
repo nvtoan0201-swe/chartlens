@@ -143,16 +143,75 @@ For the full comparison omit `--limit`, select `--configs ABCD` and pass all
 four prediction paths after `--predictions`. Duplicate, missing or unexpected
 keys and pending labels halt scoring. A recorded failure is an incorrect answer.
 
-The evaluator accepts both ID and timing conventions. It expects numbers in
-the question's unit and never infers a percentage scale from the gold value.
-For ambiguous separators the default decimal mark is a dot. Set
-`--decimal-mark ","` for a declared comma-decimal source. For A, the legacy
-parser may strip decimal commas. The evaluator rechecks a single numeric raw
-reply, rejects unclear multi-number replies and reports affected IDs under
-`normalized_direct_ids`. Failed or null predictions stay failed.
-The evaluator never rewrites prediction logs.
+### Numeric answers
 
-Scores and MRE are fractions. The paired comparison deltas and 95% intervals
+All four configurations use the same parser for `prediction`. Bare numbers
+use the question unit. The parser accepts a single quantity or an explicit
+final answer such as “Đáp án là 6,2%”. It rejects incompatible units and
+ambiguous alternatives. It converts explicit scales with a matching base
+unit, for example 6200 people to 6.2 thousand people. For percentage questions
+a bare 0.062 stays 0.062. An explicitly identified ratio such as
+“0,062 dạng tỷ lệ” becomes 6.2. Neither conversion uses the expected answer.
+For ambiguous separators the default decimal mark is a dot. Set
+`--decimal-mark ","` for a declared comma-decimal source.
+
+For A, the legacy parser may strip decimal commas. The evaluator rechecks
+the raw direct answer and records affected IDs under `normalized_direct_ids`.
+Failed or null predictions stay failed. D's keyword JSON never supplies
+the prediction. The evaluator leaves all input logs unchanged.
+
+### Call audit
+
+The evaluator accepts both `model_calls` / `tool_calls` and the runner's
+`num_model_calls` / `num_tool_calls`. Each must be a nonnegative integer.
+It checks them against the trace for each ID and configuration. In current
+A logs the raw reply documents one model call. For legacy D, the evaluator
+uses the recorded steps and stop reason. A tool that ran and raised an
+error counts as one execution, including when D stopped at that step.
+
+For B/C, agree on one of these trace shapes with TV4 before the first dev
+run. A/D may also use explicit events. These examples describe the formats
+understood by the evaluator.
+
+```json
+{"events":[{"type":"model"},{"type":"tool","name":"crop","executed":true},{"type":"model"}]}
+```
+
+```json
+{"turns":[{"raw_output":"...","tool":{"name":"read_text","executed":false}},{"raw_output":"..."}]}
+```
+
+A list of entries directly under `trace` also works. Record each model call
+including repairs, and mark every tool request with a boolean `executed`.
+Rejected requests have `executed: false`. C can only execute crop and zoom.
+An unsupported, incomplete or inconsistent trace goes into `trace_issues`.
+The default diagnostic run excludes those rows from call means and tool
+use only. All questions remain in accuracy and missing-answer counts.
+`verified_n` gives the denominator for call statistics.
+Use `--strict-trace` to stop at the first issue before writing a final
+report. The notebook enables this check on test by default. Reconcile gaps
+with the run owner and preserve valid failures.
+
+### Result files
+
+Both the CLI and notebook export the following files for an output named
+`scores.json`. Keep files listing individual test IDs with TV1.
+
+| File | Contents |
+| --- | --- |
+| `scores.json` | Scores, bootstrap settings, A/B disagreements, normalization and trace issues |
+| `scores.metrics.csv` | Overall and per-chart metrics with image and table counts, sums and denominators |
+| `scores.comparisons.csv` | Paired Micro and Macro differences and both endpoints of each 95% interval |
+| `scores.trace.csv` | ID, configuration and reason for every unverified row |
+| `scores.tex` | English accuracy, cost and paired comparison tables for `\input{scores.tex}` |
+
+The CSV files leave undefined values empty. LaTeX uses N/A. The accuracy
+table shows correct images over eligible images and the table count for
+Macro. The CSV also includes `table_accuracy_sum`, the sum of per-table
+accuracies before division by `tables`.
+
+Scores and MRE are fractions in JSON and CSV and percentages in LaTeX.
+The paired comparison deltas and 95% intervals
 are in percentage points. Each default bootstrap run draws 5,000 samples
 of whole tables with replacement, using seed 42. Inspect the A/B disagreement
 IDs against the original traces for the qualitative analysis.
