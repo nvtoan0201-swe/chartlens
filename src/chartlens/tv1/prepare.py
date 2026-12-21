@@ -3,6 +3,8 @@
 import argparse
 from collections import Counter
 import csv
+from decimal import Decimal, ROUND_HALF_UP
+from hashlib import sha256
 import json
 from pathlib import Path
 import random
@@ -10,7 +12,7 @@ from zipfile import ZipFile
 
 import yaml
 
-from . import REVISION
+from . import REVISION, TYPES
 from .review import EVIDENCE, review as build_review
 from .source import select
 from .translate import translate
@@ -35,9 +37,30 @@ def package_dev(folder, rows, runner):
                 z.write(folder / "images" / row["image"], f"images/{row['image']}")
 
 
+def rounding_evidence(chart):
+    """Record both calculations without choosing a scoring label for a tie."""
+    evidence = EVIDENCE[chart.label_check]
+    if chart.label_check != "exact":
+        half_up = chart.target.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        evidence += f". Cell {chart.target}, half-up {half_up}, float .1f {float(chart.target):.1f}"
+    return evidence
+
+
+def counts(rows):
+    return {"images": len(rows), "tables": len({r["table_id"] for r in rows}),
+            "types": Counter(r["chart_type"] for r in rows),
+            "tables_by_type": {k: len({r["table_id"] for r in rows if r["chart_type"] == k})
+                               for k in TYPES},
+            "expected_ABCD_rows": 4 * len(rows),
+            "label_checks": Counter(r["label_check"] for r in rows),
+            "decisions": Counter(r["decision"] for r in rows)}
+
+
 def prepare(args):
     from .render import render
 
+    if args.out.exists() and any(args.out.iterdir()):
+        raise ValueError("Use an empty output directory to preserve the previous review")
     glossary = yaml.safe_load(args.glossary.read_text(encoding="utf-8"))
     dev, test = select(args.source)
     holdout = next(c.table_id for c in test if c.qid == "2754")
@@ -45,6 +68,13 @@ def prepare(args):
     private.mkdir(parents=True, exist_ok=True)
     audit, review = [], []
     report = {"source_revision": REVISION, "seed": args.seed, "sample_2754": args.sample_2754}
+    report["test_rounding"] = {
+        "checked": len(test),
+        "float_1dp_matches": sum(Decimal(f"{float(c.target):.1f}") == Decimal(c.label) for c in test),
+        "decimal_1dp_matches": sum(c.target.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+                                   == Decimal(c.label) for c in test),
+    }
+    report["state"] = "draft"
     rng = random.Random(args.seed)
     for split, charts in (("dev", dev), ("test", test)):
         folder = args.out / split
@@ -65,10 +95,12 @@ def prepare(args):
                           cell=f"row {chart.row + 1}, col {chart.col + 1}", table_value=str(chart.target),
                           source_label=chart.label, label_check=flag, decision=decision,
                           scoring_label=chart.label if decision == "keep" else "",
-                          evidence=EVIDENCE[flag], reviewer="", second_reviewer="", review_notes="")
+                          evidence=rounding_evidence(chart), reviewer="", second_reviewer="", review_notes="")
             audit.append(record)
             review.append({**record, "original_question": chart.query, "translation": vi,
-                           "original_title": chart.title, **info})
+                           "original_title": chart.title, "original_axis": chart.x_label,
+                           "image_sha256": sha256((folder / "images" / image).read_bytes()).hexdigest(),
+                           **info})
             if not exclude:
                 questions.append(dict(id=chart.qid, image=image, question=vi["question"]))
                 runner.append(dict(qid=chart.qid, image=image, question=vi["question"], split=split))
@@ -79,10 +111,7 @@ def prepare(args):
         (private / f"{split}.answers.jsonl").write_text(lines(answers), encoding="utf-8")
         if split == "dev":
             package_dev(folder, questions, runner)
-        report[split] = {"images": len(questions), "tables": len({r["table_id"] for r in answers}),
-                         "types": Counter(r["chart_type"] for r in answers),
-                         "label_checks": Counter(r["label_check"] for r in answers),
-                         "decisions": Counter(r["decision"] for r in answers)}
+        report[split] = counts(answers)
     with (private / "label_audit.csv").open("w", encoding="utf-8-sig", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(audit[0]))
         writer.writeheader()

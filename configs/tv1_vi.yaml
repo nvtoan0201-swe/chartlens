@@ -498,6 +498,42 @@ units:
   "KPI": "KPI"
   "visits": "lượt"
 
+# Unit already expressed in the metric. Do not add it twice to the axis.
+implicit_units:
+  "Chỉ số": "đơn vị trên trục"
+  "Chỉ số năng suất": "đơn vị chỉ số"
+  "Mức độ gắn kết": "đơn vị trên trục"
+  "Số bước chân": "bước"
+  "Số công việc đã hoàn thành": "công việc"
+  "Số giờ đào tạo": "giờ"
+  "Số huy chương": "huy chương"
+  "Số hội viên tham dự": "hội viên"
+  "Số lượng bán ra": "sản phẩm"
+  "Số lượng tồn kho": "sản phẩm"
+  "Số lượt nhấp": "lượt nhấp"
+  "Số lượt theo dõi": "lượt theo dõi"
+  "Số lượt truy cập": "lượt truy cập"
+  "Số lượt truy cập hằng tháng": "lượt truy cập"
+  "Số lượt tải": "lượt tải"
+  "Số lượt xem trang": "lượt xem trang"
+  "Số lượt đăng ký": "lượt đăng ký"
+  "Số sách bán ra": "cuốn"
+  "Số sản phẩm bị trả lại": "sản phẩm"
+  "Điểm GPA trung bình": "GPA"
+  "Điểm hài lòng": "điểm"
+  "Điểm năng suất": "điểm"
+  "Điểm trung bình": "điểm"
+
+# Neutral headings only for single-series charts whose ticks are all years.
+# Do not infer annual totals from inconsistent source titles.
+year_headings:
+  "Monthly Sales Revenue": "Doanh thu bán hàng"
+  "Monthly App Downloads": "Lượt tải ứng dụng"
+  "Monthly Website Traffic": "Lưu lượng truy cập trang web"
+  "Product Sales by Region": "Doanh số sản phẩm"
+  "Monthly Customer Satisfaction": "Mức độ hài lòng của khách hàng"
+  "Quarterly Revenue Growth": "Tăng trưởng doanh thu"
+
 # Original test PNG axis captions carry units omitted by table.json.
 # Keys are source folder numbers within each bar family, never answer values.
 test_units:

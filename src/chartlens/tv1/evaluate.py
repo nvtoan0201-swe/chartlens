@@ -72,13 +72,20 @@ def load_pairs(gold_path, paths, configs, limit=None):
             raise ValueError(f"Invalid metadata or duplicate ID {qid}")
         if row.get("decision", "keep") not in ("keep", "corrected") or number(row.get("answer")) is None:
             raise ValueError(f"Unresolved gold for {qid}. Complete label review before scoring.")
+        if row.get("split") == "test" and (limit is not None or not row.get("reviewer")):
+            raise ValueError("Use the full reviewed test set from a frozen snapshot")
+        if row.get("decision") == "corrected" and (
+            not row.get("reviewer") or not row.get("second_reviewer") or not row.get("review_notes")
+            or row["reviewer"].strip().casefold() == row["second_reviewer"].strip().casefold()
+        ):
+            raise ValueError(f"Unverified correction for {qid}")
         gold[qid] = row
     if not gold or (limit is not None and len(gold) != limit):
         raise ValueError("Insufficient gold records")
     for path in paths:
         for qid, row in read_rows(path):
             config = row["config"]
-            if config not in configs or qid not in gold:
+            if config not in set(configs) or qid not in gold:
                 raise ValueError(f"Unexpected prediction {qid}/{config}")
             if (qid, config) in records:
                 raise ValueError(f"Duplicate prediction {qid}/{config}")

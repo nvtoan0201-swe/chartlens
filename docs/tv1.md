@@ -12,9 +12,12 @@ Use a fresh output folder for a rebuild so the previous audit stays intact.
 ```powershell
 python -m pip install -e ".[dev,tv1]"
 $env:CHARTBENCH_ROOT = 'E:\ChartBench'
+$env:CHARTBENCH_BUILD = 'v7-r2'
 $root = $env:CHARTBENCH_ROOT
+$build = $env:CHARTBENCH_BUILD
+$draft = Join-Path $root $build
 python -m chartlens.tv1.fetch --source "$root\source"
-python -m chartlens.tv1.prepare --source "$root\source" --out "$root\v7" --sample-2754 illustration --seed 42
+python -m chartlens.tv1.prepare --source "$root\source" --out $draft --sample-2754 illustration --seed 42
 ```
 
 The downloader reads only the ZIP directory and selected member ranges from
@@ -38,6 +41,15 @@ unit mappings from the source chart axes. Verify those mappings again if the
 source revision changes. Missing translations stop the build for review.
 The seed distributes two fonts, three palettes and two legend positions.
 
+For the second draft, the category axis follows the plotted ticks when the
+source caption names the legend or another dimension. Single-series plots
+with year ticks and incompatible titles use neutral headings. These do not
+imply that monthly figures are annual totals. Compare the literal and revised
+wording under **Caption changes**. All variants of one table use the same
+captions. The source values, scales, printed numbers and cell targets stay
+fixed. Explicit scales such as thousands of USD also appear in questions.
+Keep prediction logs separate by build even when the IDs match.
+
 The team confirmed that 2754 and 754 were viewed as illustrations only.
 Use `--sample-2754 tuned` if this changes. That setting holds out both
 questions. The default `unknown` also holds out their table.
@@ -58,7 +70,7 @@ and its sibling `images/` directory. This example uses the first 12 dev
 images directly, with the shared server already configured.
 
 ```powershell
-python -m chartlens.run --pipeline A --split dev --limit 12 --run-name A_dev12 --set "data.questions=$root\v7\dev\questions.runner.jsonl" "data.image_root=$root\v7\dev\images" "run.output_dir=$root\runs"
+python -m chartlens.run --pipeline A --split dev --limit 12 --run-name A_dev12 --set "data.questions=$draft\dev\questions.runner.jsonl" "data.image_root=$draft\dev\images" "run.output_dir=$root\runs\$build"
 ```
 
 `questions.jsonl` contains only `id`, `image` and `question` as specified by V7.
@@ -68,31 +80,53 @@ unit, chart type or table ID. Keep the prefixes and leading zeros in IDs.
 
 ## Label review before test
 
-Automated checks are provisional. Inspect both plots, the source table and the
-translated question. Axis checks are heuristics. They do not rename axes or
-exclude cases. An empty layout warning list does not replace visual inspection.
+Automated checks are provisional. Inspect both plots, the linked source
+table, the original QA and the translated question. Axis checks are
+heuristics. An empty layout warning list does not replace visual inspection.
 
 Preserve the raw inputs. Compare each source label with the exact target cell.
 A mismatch that matches one-decimal half-up rounding retains the original
 label. A tie matching only floating-point formatting is marked for review.
 Check the source convention before deciding. No label is changed automatically.
 
-Work on copies of the audit and answer files. For a verified original label
-set `decision` to `keep`, and fill `answer` and `scoring_label` with the approved
-number in question units. Record the reviewer and supporting details in
-`reviewer` and `review_notes`. Keep the automatic `evidence` for comparison.
-For corrections, obtain a second review and fill in `second_reviewer`. Use
-`corrected` on the approved copy and preserve `source_label`. If unresolved,
-document the reason and remove the ID from both inference formats and the
-approved scoring set before freezing. Freeze the same ordered list for A–D.
+The draft compares both one-place conventions across all 300 test questions.
+Float formatting reproduces 300 source labels and decimal half-up reproduces
+298. This observation alone cannot establish how the source was generated.
+The two ties share one table and require a recorded decision.
+
+1. Open `private/review.html` locally. Enter the TV1 reviewer name and
+   inspect **Pending labels** and **Caption changes** first. Use **All**
+   to cover the rest. Both splits require review before final export.
+2. Choose **Keep source** after checking an item. Record evidence for ties
+   and any flagged layout. Choose **Correct** only after an independent
+   review, then give the second reviewer's name, rationale and new number
+   using a decimal point. Choose **Exclude** with a reason for unresolved
+   cases. Never base these choices on model performance.
+3. **Save decisions** downloads a private JSON file. Use **Resume from file**
+   to continue on the same build. Changes are held in memory until saved.
+4. Use the saved file to create a separate snapshot before test inference.
+   Set the decision path below to the file saved by the browser.
+
+```powershell
+$decisions = Join-Path $HOME 'Downloads\tv1-decisions.json'
+python -m chartlens.tv1.freeze --draft $draft --decisions $decisions --out "$root\v7-frozen"
+```
+
+The command validates IDs, image hashes and review decisions before export.
+It writes inference-only `dev.zip` and `test.zip`. Excluded examples remain
+in the private audit. The private inventory gives final counts by chart type,
+tables and expected A–D rows. Keep the full snapshot with its SHA-256 manifest
+for the notebook. Set `CHARTBENCH_BUILD` to `v7-frozen` when opening it.
+Use the same test package for all four configurations.
 
 ## Evaluation
 
 Run the [notebook](../notebooks/tv1_evaluation.ipynb) with the environment
-variable above or call the evaluator directly. For a 12-image A-only check:
+variables above or call the evaluator directly. To check A on 12 dev images,
+run this command against the draft.
 
 ```powershell
-python -m chartlens.tv1.evaluate --configs A --limit 12 --answers "$root\v7\private\dev.answers.jsonl" --predictions "$root\runs\A_dev12\predictions.jsonl" --out "$root\v7\private\A_dev12.json"
+python -m chartlens.tv1.evaluate --configs A --limit 12 --answers "$draft\private\dev.answers.jsonl" --predictions "$root\runs\$build\A_dev12\predictions.jsonl" --out "$root\results\$build\A_dev12.json"
 ```
 
 For the full comparison omit `--limit`, select `--configs ABCD` and pass all

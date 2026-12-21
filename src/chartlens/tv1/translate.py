@@ -15,6 +15,8 @@ def translate_label(text, words):
 
 
 def describe(label):
+    if label.startswith("Doanh số tháng "):
+        return label.removeprefix("Doanh số "), True
     if re.fullmatch(r"\d{4}", label):
         return f"năm {label}", True
     if re.fullmatch(r"\d{4}-\d\d-\d\d", label):
@@ -32,6 +34,60 @@ def describe(label):
     if re.fullmatch(r"\d+(-\d+|\+)", label):
         return f"nhóm tuổi {label}", False
     return label, False
+
+
+def category_axis(categories, literal):
+    """Use the plotted dimension when the source caption describes the legend."""
+    # Restrict changes to the tick vocabularies inspected in the source tables.
+    groups = [
+        (r"(?:19|20)\d{2}", "Năm"),
+        (r"(?:Doanh số tháng |Tháng )(?:[1-9]|1[0-2])", "Tháng"),
+        (r"Quý [1-4]", "Quý"), (r"Học kỳ [12]", "Học kỳ"),
+        (r"Miền (?:Bắc|Trung|Nam|Đông|Tây)", "Khu vực"),
+        (r"Máy tính để bàn|Di động", "Loại thiết bị"),
+        (r"Kho [AB]", "Kho"), (r"Hộ gia đình [AB]", "Hộ gia đình"),
+        (r"Địa điểm [AB]", "Địa điểm"), (r"Dự án [AB]", "Dự án"),
+        (r"Điện tử|May mặc|Quần áo|Đồ gia dụng|Nhà cửa và vườn", "Nhóm sản phẩm"),
+        (r"Xuất sắc|Tốt|Trung bình", "Mức đánh giá"),
+    ]
+    for pattern, caption in groups:
+        if categories and all(re.fullmatch(pattern, s) for s in categories):
+            return caption
+    return literal
+
+
+def question_for(metric, unit, cats, series, row, col, axis):
+    category, when = describe(cats[col])
+    name, period = describe(series[row])
+    noun = metric if metric.isupper() or metric.startswith("CO") else metric[0].lower() + metric[1:]
+    if period:
+        target = f"của {category} vào {name}"
+    elif when:
+        target = f"của {name} vào {category}" if name else f"vào {category}"
+    elif axis == "Loại huy chương" and not name:
+        noun, target = "số huy chương", category.lower()
+    elif axis == "Môn học" and name:
+        target = f"{category} của {name}"
+    elif axis == "Nhóm tuổi" and name:
+        target = f"thuộc {category} của {name}"
+    elif axis == "Khu vực" and name:
+        target = f"của {name} tại {category}"
+    elif name and (name.isdigit() or set(cats) & set(series)):
+        # Repeated names on both axes need the roles to be explicit.
+        target = f"ở cột «{category}» trong chuỗi «{name}»"
+    elif name:
+        target = f"của {name} ứng với {category}"
+    else:
+        target = f"của {category}"
+    # Mention explicit scales, especially millions and thousands. Never convert values.
+    suffix = ""
+    if unit == "%":
+        suffix = " phần trăm"
+    elif unit and not unit.startswith("thang ") and unit not in {
+        "KPI", "GPA", "lượt", "lượt truy cập", "lượt xem trang"
+    }:
+        suffix = f" {unit}"
+    return f"Theo biểu đồ, {noun} {target} là bao nhiêu{suffix}?"
 
 
 def translate(chart, glossary):
@@ -60,15 +116,12 @@ def translate(chart, glossary):
     elif sep:
         unit = glossary["units"][unit.removesuffix(")")]
     y = f"{metric} ({unit})" if unit else metric
-    category, when = describe(cats[chart.col])
-    name, period = describe(series[chart.row])
-    if period:
-        target = f"của {category} vào {name}"
-    elif when:
-        target = f"của {name} vào {category}" if name else f"vào {category}"
-    else:
-        target = f"của {name} ở mục {category}" if name else f"của {category}"
-    noun = metric if metric.isupper() or metric.startswith("CO") else metric[0].lower() + metric[1:]
-    question = f"Theo biểu đồ, {noun} {target} là bao nhiêu?"
-    return dict(title=title, categories=cats, series=series, x_label=words[chart.x_label],
-                y_label=y, unit=unit, question=question)
+    literal = words[chart.x_label]
+    axis = category_axis(cats, literal)
+    heading = title
+    if axis == "Năm" and chart.split == "test" and not any(series):
+        heading = glossary["year_headings"].get(chart.title, title)
+    question = question_for(metric, unit, cats, series, chart.row, chart.col, axis)
+    return dict(title=heading, categories=cats, series=series, x_label=axis,
+                literal_x_label=literal, literal_title=title, y_label=y,
+                unit=unit or glossary["implicit_units"][metric], question=question)
