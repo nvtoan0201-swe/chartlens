@@ -3,16 +3,18 @@
 from decimal import Decimal
 from hashlib import sha256
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from zipfile import ZipFile
 
 import pytest
+import yaml
 
 from chartlens.tv1.evaluate import load_pairs
 from chartlens.tv1.freeze import apply_decision, freeze, validate, verify
 from chartlens.tv1.prepare import lines, rounding_evidence
 from chartlens.tv1.review import changes
-from chartlens.tv1.translate import category_axis, question_for
+from chartlens.tv1.translate import category_axis, question_for, translate
 
 
 @pytest.mark.parametrize("ticks,literal,expected", [
@@ -36,8 +38,67 @@ def test_questions_preserve_scale_and_distinguish_target_roles():
     assert "số huy chương vàng" in q
     q = question_for("Điểm", "thang 10", ["A", "B"], ["A", "B"], 1, 0, "Nhóm")
     assert "cột «A»" in q and "chuỗi «B»" in q
-    tie = SimpleNamespace(label_check="rounding_review", target=Decimal("1.15"))
+    tie = SimpleNamespace(label_check="rounding_review", target=Decimal("1.15"), label="1.1")
     assert "half-up 1.2, float .1f 1.1" in rounding_evidence(tie)
+    risk = SimpleNamespace(label_check="rounded", target=Decimal("0.42"), label="0.4")
+    # Exactly five percent is still valid.
+    assert "outside" not in rounding_evidence(risk)
+    risk.target = Decimal("0.43")
+    assert "outside Acc@5%" in rounding_evidence(risk)
+
+
+def test_translation_uses_the_chart_context():
+    q = question_for("Số sách bán ra", "", ["Lịch sử"], [""], 0, 0, "Thể loại")
+    assert "thể loại Lịch sử" in q and "môn" not in q
+    q = question_for("Số sản phẩm bị trả lại", "", ["Tháng 1"], ["Hàng lỗi"], 0, 0, "Tháng")
+    assert "do hàng lỗi" in q
+    glossary = yaml.safe_load((Path(__file__).parents[1] / "configs/tv1_vi.yaml").read_text("utf-8"))
+    assert glossary["labels"]["Number of Visitors"] != glossary["labels"]["Number of Visits"]
+    numbers = [n for _, indexes in glossary["test_single_keys"].values() for n in indexes]
+    assert sorted(numbers) == list(range(1, 51))
+    chart = SimpleNamespace(title="Monthly Website Traffic", x_label="Year", y_label="Number of Visitors",
+                            row=0, col=1, categories=["2000", "2001"], series=[""], split="test",
+                            kind="vertical_single", folder="example/chart_4")
+    vi = translate(chart, glossary)
+    assert vi["display_key"]["source"] == "Website X"
+    assert "số người truy cập" in vi["question"] and vi["unit"] == "người"
+    chart.kind += "_wi_anno"
+    annotated = translate(chart, glossary)
+    assert annotated["display_key"] is None
+    assert annotated["question"] == vi["question"] and vi["series"] == [""]
+
+
+@pytest.mark.parametrize("split,kind,inverted", [
+    ("test", "horizontal_multi", True), ("test", "horizontal_single", True),
+    ("test", "horizontal_single_wi_anno", False), ("dev", "horizontal_multi", False),
+    ("dev", "horizontal_single", False), ("test", "vertical_single", False),
+])
+def test_render_matches_source_order(tmp_path, monkeypatch, split, kind, inverted):
+    pytest.importorskip("matplotlib")
+    from chartlens.tv1.render import FigureCanvasAgg, render
+
+    multi = kind.endswith("_multi")
+    names = ["A", "B"] if multi else [""]
+    values = [[Decimal(1), Decimal(2)] for _ in names]
+    chart = SimpleNamespace(kind=kind, split=split, series=names, categories=["X", "Y"], values=values)
+    vi = dict(series=names, categories=chart.categories, title="Tổng", x_label="Nhóm", y_label="Số lượng")
+    if kind.endswith("_single") and split == "test":
+        vi["display_key"] = {"source": "City A", "vi": "Thành phố A"}
+    observed = {}
+
+    def inspect(canvas, path):
+        ax = canvas.figure.axes[0]
+        observed["inverted"] = bool(ax.yaxis_inverted())
+        observed["keys"] = ax.get_legend_handles_labels()[1]
+        observed["printed"] = bool(ax.texts)
+
+    monkeypatch.setattr(FigureCanvasAgg, "print_png", inspect)
+    info = render(chart, vi, tmp_path / "example.png", 0)
+    assert observed["inverted"] == inverted
+    assert observed["printed"] == kind.endswith("_wi_anno")
+    expected = names if multi else ["Thành phố A"] if vi.get("display_key") else []
+    assert observed["keys"] == expected
+    assert (info["legend"] == "none") == (not expected)
 
 
 def choice(qid, action="keep", notes="", label="", second=""):

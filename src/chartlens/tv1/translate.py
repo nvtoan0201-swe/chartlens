@@ -60,9 +60,24 @@ def question_for(metric, unit, cats, series, row, col, axis):
     category, when = describe(cats[col])
     name, period = describe(series[row])
     noun = metric if metric.isupper() or metric.startswith("CO") else metric[0].lower() + metric[1:]
-    if period:
+    if axis == "Thể loại" and not name:
+        target = f"thuộc thể loại {cats[col]}"
+    elif metric == "Số sản phẩm bị trả lại" and name:
+        target = f"do {name.lower()} vào {category}"
+    elif metric == "Chi phí" and not name:
+        target = f"cho mục {cats[col]}"
+    elif metric == "Số người truy cập" and name:
+        origin = name if name.startswith("Trang web ") else f"từ nguồn {name}"
+        target = f"{origin} vào {category}" if when else f"{origin} trên {category}"
+    elif metric == "Số người truy cập" and axis == "Khu vực":
+        target = f"từ {category}"
+    elif period:
         target = f"của {category} vào {name}"
     elif when:
+        if metric == "Tỷ lệ khách hàng rời bỏ" and name in {"Cơ bản", "Cao cấp", "Doanh nghiệp"}:
+            name = f"gói {name}"
+        if metric == "Số lượt tải" and name == "Khác":
+            name = "nhóm nền tảng Khác"
         target = f"của {name} vào {category}" if name else f"vào {category}"
     elif axis == "Loại huy chương" and not name:
         noun, target = "số huy chương", category.lower()
@@ -72,7 +87,7 @@ def question_for(metric, unit, cats, series, row, col, axis):
         target = f"thuộc {category} của {name}"
     elif axis == "Khu vực" and name:
         target = f"của {name} tại {category}"
-    elif name and (name.isdigit() or set(cats) & set(series)):
+    elif name and (name.isdigit() or set(cats) & set(series) or name == "Máy tính xách tay"):
         # Repeated names on both axes need the roles to be explicit.
         target = f"ở cột «{category}» trong chuỗi «{name}»"
     elif name:
@@ -106,6 +121,7 @@ def translate(chart, glossary):
 
     metric, sep, unit = chart.y_label.partition(" (")
     metric = words[metric]
+    display_key = None
     if chart.split == "test":
         number = int(chart.folder.rsplit("_", 1)[1])
         family = "multi" if chart.kind.endswith("_multi") else "single"
@@ -113,6 +129,13 @@ def translate(chart, glossary):
                      if number in ids), "")
         if family == "multi" and number == 1:
             metric = "Tốc độ tăng trưởng GDP"
+        if chart.kind.endswith("_single") and not any(series):
+            matches = [(original, label) for original, (label, ids) in glossary["test_single_keys"].items()
+                       if number in ids]
+            if len(matches) != 1:
+                raise ValueError(f"Check source PNG legend for {chart.qid}")
+            original, label = matches[0]
+            display_key = {"source": original, "vi": label}
     elif sep:
         unit = glossary["units"][unit.removesuffix(")")]
     y = f"{metric} ({unit})" if unit else metric
@@ -121,7 +144,15 @@ def translate(chart, glossary):
     heading = title
     if axis == "Năm" and chart.split == "test" and not any(series):
         heading = glossary["year_headings"].get(chart.title, title)
-    question = question_for(metric, unit, cats, series, chart.row, chart.col, axis)
+    question_metric = {
+        "Annual Sales Growth": "Tỷ lệ tăng trưởng doanh số",
+        "Stock Price Performance": "Giá cổ phiếu",
+        "Stock Prices": "Giá cổ phiếu",
+        "Customer Acquisition Cost": "Chi phí thu hút khách hàng",
+        "Customer Lifetime Value": "Giá trị vòng đời khách hàng",
+        "Quarterly Revenue Growth": "Tỷ lệ tăng trưởng doanh thu",
+    }.get(chart.title, metric)
+    question = question_for(question_metric, unit, cats, series, chart.row, chart.col, axis)
     return dict(title=heading, categories=cats, series=series, x_label=axis,
                 literal_x_label=literal, literal_title=title, y_label=y,
-                unit=unit or glossary["implicit_units"][metric], question=question)
+                unit=unit or glossary["implicit_units"][metric], question=question, display_key=display_key)

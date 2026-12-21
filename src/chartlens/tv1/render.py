@@ -32,7 +32,8 @@ def render(chart, vi, path, style):
     count, n = len(chart.series), len(chart.categories)
     width = max(10.5, n * (0.62 + 0.15 * count)) if not horizontal else 10.5
     height = max(6.1, 2.1 + n * max(0.4, 0.13 * count)) if horizontal else 6.1
-    if right and any(vi["series"]):
+    legend_labels = [vi["display_key"]["vi"]] if vi.get("display_key") else vi["series"]
+    if right and any(legend_labels):
         width += 2
     with mpl.rc_context({"font.family": font, "font.size": 11, "text.color": "#193143",
                          "axes.labelcolor": "#243d50", "xtick.color": "#344857",
@@ -53,11 +54,11 @@ def render(chart, vi, path, style):
             color = palette[j % len(palette)]
             bars = (ax.barh if horizontal else ax.bar)(
                 pos, [float(v) for v in row], span * 0.94, color=color,
-                label=vi["series"][j])
+                label=legend_labels[j])
             if printed:
                 annotations.extend(ax.bar_label(bars, labels=[display(v) for v in row],
                                                 padding=4, fontsize=11))
-        if any(vi["series"]):
+        if any(legend_labels):
             if right:
                 ax.legend(loc="center left", bbox_to_anchor=(1.01, 0.5), frameon=False)
             else:
@@ -66,6 +67,10 @@ def render(chart, vi, path, style):
         fig.suptitle(fill(vi["title"], width=68), fontsize=16, fontweight="bold", y=None)
         if horizontal:
             ax.set_yticks(ticks, [fill(s, 22) for s in vi["categories"]])
+            # Only unannotated test PNGs list the first category at the top.
+            # Inverting the axis also preserves the order within each group.
+            if chart.split == "test" and not printed:
+                ax.invert_yaxis()
             ax.set_ylabel(vi["x_label"], labelpad=10)
             ax.set_xlabel(vi["y_label"], labelpad=9)
             ax.margins(x=0.16 if printed else 0.06)
@@ -99,5 +104,6 @@ def render(chart, vi, path, style):
         fig.set_layout_engine(None)
         canvas.print_png(path)
         fig.clear()
-    return {"font": font, "palette": style % 3, "legend": "right" if right else "top",
+    return {"font": font, "palette": style % 3,
+            "legend": ("right" if right else "top") if any(legend_labels) else "none",
             "layout_flags": sorted(set(issues))}

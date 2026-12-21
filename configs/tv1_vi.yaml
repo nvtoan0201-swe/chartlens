@@ -126,7 +126,7 @@ labels:
   "Average Temperature": "Nhiệt độ trung bình"
   "Price": "Giá"
   "Sales": "Doanh số"
-  "Visitors": "Số lượt truy cập"
+  "Visitors": "Số người truy cập"
   "Satisfaction Score": "Điểm hài lòng"
   "Churn Rate": "Tỷ lệ khách hàng rời bỏ"
   "Productivity Score": "Điểm năng suất"
@@ -152,7 +152,7 @@ labels:
   "Engagement Rate": "Tỷ lệ tương tác"
   "Unemployment Rate": "Tỷ lệ thất nghiệp"
   "Fertility Rate": "Tỷ suất sinh"
-  "Number of Visitors": "Số lượt truy cập"
+  "Number of Visitors": "Số người truy cập"
   "Market Share": "Thị phần"
   "Conversion Rate": "Tỷ lệ chuyển đổi"
   "Number of Downloads": "Số lượt tải"
@@ -513,6 +513,7 @@ implicit_units:
   "Số lượt nhấp": "lượt nhấp"
   "Số lượt theo dõi": "lượt theo dõi"
   "Số lượt truy cập": "lượt truy cập"
+  "Số người truy cập": "người"
   "Số lượt truy cập hằng tháng": "lượt truy cập"
   "Số lượt tải": "lượt tải"
   "Số lượt xem trang": "lượt xem trang"
@@ -534,6 +535,34 @@ year_headings:
   "Monthly Customer Satisfaction": "Mức độ hài lòng của khách hàng"
   "Quarterly Revenue Growth": "Tăng trưởng doanh thu"
 
+# The two unannotated single-bar PNGs show these keys despite a null table
+# legend. The annotated variants have no key. Keep this display metadata
+# separate from the table identity and the target of the source question.
+test_single_keys:
+  "Company A": ["Công ty A", [1, 2]]
+  "Student A": ["Học sinh A", [3]]
+  "Website X": ["Trang web X", [4]]
+  "Region A": ["Khu vực A", [5]]
+  "City A": ["Thành phố A", [6]]
+  "Company X": ["Công ty X", [7]]
+  "Company Y": ["Công ty Y", [8]]
+  "Company Z": ["Công ty Z", [9]]
+  "Website Y": ["Trang web Y", [10]]
+  "App A": ["Ứng dụng A", [11]]
+  "student1": ["Học sinh 1", [12]]
+  "USA": ["USA", [13]]
+  "China": ["China", [14]]
+  "Japan": ["Japan", [15]]
+  "person": ["Cá nhân", [16, 17]]
+  "person1": ["Người 1", [18, 19, 20]]
+  "sold": ["Đã bán", [21, 22, 23]]
+  "month": ["Tháng", [24, 25, 26]]
+  "quant": ["Số lượng", [27, 28, 29]]
+  "visitors": ["Người truy cập", [30]]
+  "nums": ["Số lượng", [31]]
+  "counts": ["Số liệu", [32, 33, 34, 35, 36, 37, 38, 39, 40, 43, 44, 45, 46, 47, 48, 49, 50]]
+  "heights": ["Chiều cao", [41, 42]]
+
 # Original test PNG axis captions carry units omitted by table.json.
 # Keys are source folder numbers within each bar family, never answer values.
 test_units:
@@ -541,7 +570,7 @@ test_units:
     "%": [1, 9, 18, 24, 26, 41, 47, 48, 49]
     "triệu": [2, 3, 5, 6, 8, 11, 14, 17]
     "°C": [4, 12]
-    "nghìn lượt": [7]
+    "nghìn người": [7]
     "EJ": [10]
     "USD": [13, 21, 25, 27, 29, 31, 32, 34, 35, 46]
     "phút": [20]

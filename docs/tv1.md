@@ -12,7 +12,7 @@ Use a fresh output folder for a rebuild so the previous audit stays intact.
 ```powershell
 python -m pip install -e ".[dev,tv1]"
 $env:CHARTBENCH_ROOT = 'E:\ChartBench'
-$env:CHARTBENCH_BUILD = 'v7-r2'
+$env:CHARTBENCH_BUILD = 'v7-r3'
 $root = $env:CHARTBENCH_ROOT
 $build = $env:CHARTBENCH_BUILD
 $draft = Join-Path $root $build
@@ -49,6 +49,13 @@ wording under **Caption changes**. All variants of one table use the same
 captions. The source values, scales, printed numbers and cell targets stay
 fixed. Explicit scales such as thousands of USD also appear in questions.
 Keep prediction logs separate by build even when the IDs match.
+
+The third draft follows top-to-bottom category and series order for the
+unannotated horizontal test plots. Horizontal dev and annotated test plots
+start at the bottom. The source PNGs supply the single-series legend keys
+missing from the test tables. These keys appear only on the corresponding
+unannotated images and do not change the table IDs or question targets.
+The glossary distinguishes visitors from visits and book genres from subjects.
 
 The team confirmed that 2754 and 754 were viewed as illustrations only.
 Use `--sample-2754 tuned` if this changes. That setting holds out both
@@ -92,7 +99,10 @@ Check the source convention before deciding. No label is changed automatically.
 The draft compares both one-place conventions across all 300 test questions.
 Float formatting reproduces 300 source labels and decimal half-up reproduces
 298. This observation alone cannot establish how the source was generated.
-The two ties share one table and require a recorded decision.
+The two ties share one table and require a recorded decision. The reviewer
+also checks every case where the exact table reading falls outside the
+original label's Acc@5% interval. Record that effect in the audit even
+when the source rounding is valid. Keep the scoring threshold unchanged.
 
 1. Open `private/review.html` locally. Enter the TV1 reviewer name and
    inspect **Pending labels** and **Caption changes** first. Use **All**

@@ -13,6 +13,7 @@ from zipfile import ZipFile
 import yaml
 
 from . import REVISION, TYPES
+from .evaluate import correct
 from .review import EVIDENCE, review as build_review
 from .source import select
 from .translate import translate
@@ -43,6 +44,8 @@ def rounding_evidence(chart):
     if chart.label_check != "exact":
         half_up = chart.target.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
         evidence += f". Cell {chart.target}, half-up {half_up}, float .1f {float(chart.target):.1f}"
+        if not correct(chart.target, Decimal(chart.label)):
+            evidence += ". The exact table value falls outside Acc@5% of the original label"
     return evidence
 
 
@@ -86,7 +89,8 @@ def prepare(args):
             vi = translate(chart, glossary)
             exclude = chart.table_id == holdout and args.sample_2754 != "illustration"
             flag = chart.label_check
-            decision = "holdout" if exclude else "review" if flag in ("rounding_review", "mismatch") else "keep"
+            needs_review = flag in ("rounding_review", "mismatch") or not correct(chart.target, Decimal(chart.label))
+            decision = "holdout" if exclude else "review" if needs_review else "keep"
             image = f"{chart.qid}.png"
             info = render(chart, vi, folder / "images" / image, style)
             record = dict(id=chart.qid, split=split, table_id=chart.table_id,
