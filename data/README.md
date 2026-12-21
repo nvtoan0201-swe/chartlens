@@ -1,7 +1,17 @@
-# Input format
+# ChartLens data formats
 
-Use separate `data/dev/` and `data/test/` folders. Each contains `images/` and
-`questions.jsonl`. See [example_questions.jsonl](example_questions.jsonl).
+## Current loader
+
+The [default config](../configs/default.yaml) reads `data/questions.jsonl`
+and `data/images/`. Follow the [current example](example_questions.jsonl)
+for the loader's `qid` and `split` fields. The default CLI selects rows
+with `"split": "dev"`. The example illustrates the format only.
+
+## V7 handoff from TV1
+
+Prepare one package per split, each containing `images/` and `questions.jsonl`.
+The [V7 input example](../docs/interfaces.md#tv1-data) requires coordination
+with TV2 before the current runner can consume it directly.
 
 `questions.jsonl`, one question per line:
 
@@ -12,8 +22,7 @@ Use separate `data/dev/` and `data/test/` folders. Each contains `images/` and
 | `question`   | str  | one Vietnamese numeric question (NQA) per image                        |
 
 Keep answers, units, chart types, source paths and `table_id` in separate evaluation files.
-Do not pass these files to the pipelines. The loader also accepts legacy `qid` and filters
-legacy rows by `split` when present. A file without split fields must contain only the requested split.
+Do not pass these files to the pipelines. Keep the data packages out of Git.
 
 ## V7 sampling plan
 

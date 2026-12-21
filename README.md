@@ -7,18 +7,20 @@ served from one shared Colab T4:
 
 - **A, direct answer.** The original image and the question go to Qwen, which returns a single number.
 - **D, fixed pipeline.** Qwen extracts keywords (series, category), then toolkit functions run in a fixed
-  order: read text → optional legend color → locate bar → read printed value.
-  D interpolates from axis ticks only for a missing or ambiguous label.
+  order: read text → legend color → find bar → measure value along the axis.
 
 The model runs only on the shared server (Colab T4, about 7 GB in fp16). Every run calls it
 over HTTP, so running A and D needs no GPU.
 
-## V7 project guide
+## LM05 V7 team plan
 
-- [Original plan (PDF, Vietnamese)](docs/LM05-Phan-cong-V7.pdf)
-- [Course deliverables, research scope and team roles](docs/requirements.md)
-- [Data, model and tool interfaces](docs/interfaces.md)
-- [Experiment checklist and scoring](docs/experiment.md)
+The run instructions below describe the current implementation. The V7 plan
+defines the work each team member will integrate.
+
+- [Original V7 plan (Vietnamese PDF)](docs/LM05-Phan-cong-V7.pdf)
+- [Course deliverables and team roles](docs/requirements.md#team-handoffs)
+- [Current interfaces and V7 targets](docs/interfaces.md)
+- [Experiment and scoring checklist](docs/experiment.md)
 
 ## Repository layout
 
@@ -69,10 +71,8 @@ The client refuses to connect if the server's `model` settings differ from `conf
 Place `questions.jsonl` and the images folder (format in `data/README.md`):
 
 ```
-data/dev/questions.jsonl
-data/dev/images/...
-data/test/questions.jsonl
-data/test/images/...
+data/questions.jsonl
+data/images/...
 ```
 
 Or point to them anywhere with `--set data.questions=... data.image_root=...`.
@@ -103,7 +103,7 @@ Predictions are in `runs/A_test/predictions.jsonl` and `runs/D_test/predictions.
 
 | option | meaning |
 |---|---|
-| `--split dev\|test\|all` | select the split folder. For `all`, specify both input paths explicitly |
+| `--split dev\|test\|all` | filter questions by their `split` field |
 | `--limit N` | run at most N new questions (quick checks) |
 | `--run-name NAME` | write to `runs/NAME` instead of `runs/<pipeline>_<split>` |
 | `--set key.sub=value ...` | override a config value, e.g. `data.questions=/path/q.jsonl` |
@@ -122,32 +122,21 @@ Each run directory `runs/<pipeline>_<split>/` contains:
 Each line of `predictions.jsonl` looks like this:
 
 ```json
-{"dataset": "ChartBench-VI", "id": "demo-001", "config": "A",
- "prediction": 6.2, "raw_output": "6,2", "status": "ok", "stop_reason": "answered",
- "model_calls": 1, "tool_calls": 0, "latency_ms": 2410, "trace": {},
- "qid": "demo-001", "chart_type": null, "num_model_calls": 1, "num_tool_calls": 0,
- "model_time_s": 0.61, "latency_s": 2.41, "error": null}
+{"qid": "2754", "config": "D", "chart_type": "vertical_grouped",
+ "prediction": 35.2, "raw_output": "{\"series\": \"Malaysia\", \"category\": \"2016\"}",
+ "num_model_calls": 1, "num_tool_calls": 4, "model_time_s": 0.61, "latency_s": 2.41,
+ "stop_reason": "answered", "error": null, "trace": {"keywords": {}, "ocr": [], "bar": {}}}
 ```
 
-- V7 evaluation uses `(id, config)`. The runner keeps `qid`, `num_*_calls` and `latency_s` for compatibility.
-  Start a new run for V7. Use `latency_ms` for wall time in milliseconds.
-- `status` is `ok` for a numeric prediction and `failed` for a null prediction (scored wrong).
-  Correctness is determined separately by the evaluator.
-- A accepts decimal commas and dots. For ambiguous grouping, model output defaults to
-  decimal point (`1.234` = 1.234). For Vietnamese source text use `parse_number(text, decimal_mark=",")`.
-  No automatic percent rescaling or rounding is applied.
+- `prediction` is `null` when there is no valid answer, and counts as wrong when scored.
 - `latency_s` is wall-clock time per question, including network and server queueing.
-  Remote `model_time_s` measures the server's model call, excluding network and queueing.
+  `model_time_s` is generation time on the server only. Use it when comparing configurations.
 - Stop reasons:
   - both: `answered`, `oom`, `error`
   - A: `no_number`
   - D: `keyword_parse_failed`, `not_found:<step>`, `not_implemented:<step>`, `tool_error:<step>`
 
 ### Resume and re-run
-
-For V7 experiments, preserve every run directory. Use a new `--run-name` for
-a fresh run. The cleanup option below applies only to disposable scratch runs
-outside `runs/`.
 
 - **Resume:** run the same command again. Questions already in `predictions.jsonl` are skipped.
   On Colab, keep `run.output_dir` on Drive.
@@ -189,14 +178,8 @@ model.num_calls, model.total_model_time_s
 ```
 
 **Toolkit for D:** the module named by `toolkit` in the config (default `chartlens.tools`)
-must implement the [V7 toolkit contract](src/chartlens/toolkit.py). The vision implementation
-is supplied separately. Use the same functions for B and D. The loader accepts `legend_color`
-and `find_bar` as legacy names for `get_color` and `locate_bar`.
-
-`read_value_label(image, ocr, bar)` returns `{"status": "success", "value": 6.2}` for a
-reliable numeric label. Return `{"status": "missing"}` or `{"status": "ambiguous"}` to
-request interpolation. Raise an exception for an execution failure. Failed calls count
-once. See `trace.validation`, `trace.steps`, `trace.label_status` and `trace.value_source`.
+must provide the four functions in `src/chartlens/toolkit.py`. On failure, raise
+`chartlens.toolkit.ToolNotFound`. Sample 2754 (Malaysia, 2016) should pass every step.
 
 **New configuration:** write a callable `Sample -> dict` that returns the record keys
 in `chartlens/schema.py`, then register it in `chartlens/pipelines/__init__.py`. The runner,

@@ -10,23 +10,17 @@ from typing import Iterable, Iterator
 log = logging.getLogger("chartlens")
 
 
-def read_jsonl(path: str | Path, *, strict: bool = False) -> Iterator[dict]:
+def read_jsonl(path: str | Path) -> Iterator[dict]:
     """Yield records; skips a malformed line (e.g. truncated by a Colab disconnect)."""
-    with open(path, "rb") as f:
+    with open(path, encoding="utf-8") as f:
         for lineno, line in enumerate(f, 1):
             line = line.strip()
             if not line:
                 continue
             try:
-                row = json.loads(line)
-                if not isinstance(row, dict):
-                    raise ValueError("expected a JSON object")
-            except ValueError as exc:
-                if strict:
-                    raise ValueError(f"{path}:{lineno}: {exc}") from exc
+                yield json.loads(line)
+            except json.JSONDecodeError:
                 log.warning("Skipping malformed line %d in %s", lineno, path)
-                continue
-            yield row
 
 
 def write_jsonl(path: str | Path, records: Iterable[dict]) -> None:
@@ -43,37 +37,8 @@ def append_jsonl(path: str | Path, record: dict) -> None:
         f.flush()
 
 
-def completed_ids(path: str | Path, config: str | None = None) -> set[str]:
+def completed_ids(path: str | Path) -> set[str]:
     """Question ids already present in an output file (the resume checkpoint)."""
     if not Path(path).exists():
         return set()
-    done = set()
-    for row in read_jsonl(path):
-        if config is not None and row.get("config") != config:
-            raise ValueError(f"{path}: different configuration, use a new run name")
-        qid = str(row["id"] if "id" in row else row["qid"])
-        if qid in done:
-            raise ValueError(f"{path}: duplicate id {qid}")
-        done.add(qid)
-    return done
-
-
-def recover_last_record(path: Path) -> None:
-    """Save an interrupted final write separately before resuming JSONL output."""
-    if not path.exists() or not path.stat().st_size:
-        return
-    with path.open("r+b") as f:
-        f.seek(-1, 2)
-        if f.read(1) == b"\n":
-            return
-        f.seek(0)
-        line = f.read().rsplit(b"\n", 1)[-1]
-        try:
-            json.loads(line)
-        except ValueError:
-            with path.with_suffix(".partial").open("ab") as backup:
-                backup.write(line + b"\n")
-            f.truncate(f.tell() - len(line))
-            log.warning("Recovered interrupted final record in %s", path)
-        else:
-            f.write(b"\n")
+    return {str(r["qid"]) for r in read_jsonl(path) if "qid" in r}

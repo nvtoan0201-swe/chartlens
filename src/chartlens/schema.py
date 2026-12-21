@@ -39,32 +39,14 @@ class Sample:
 
 def load_samples(questions: str | Path, image_root: str | Path, split: str = "all") -> list[Sample]:
     samples = []
-    seen = set()
-    for r in read_jsonl(questions, strict=True):
-        if split != "all" and r.get("split", split) != split:
+    for r in read_jsonl(questions):
+        if split != "all" and r.get("split") != split:
             continue
-        # Each V7 file is one split. Legacy files can contain both splits.
-        key = r.get("id", r.get("qid"))
-        if type(key) not in (int, str) or not str(key).strip():
-            raise ValueError(f"{questions}: missing or invalid id")
-        qid = str(key)
-        if "qid" in r and qid != str(r["qid"]):
-            raise ValueError(f"{questions}: conflicting id and qid for {qid}")
-        if qid in seen:
-            raise ValueError(f"{questions}: duplicate id {qid}")
-        seen.add(qid)
-        for field in ("image", "question"):
-            if not isinstance(r.get(field), str) or not r[field].strip():
-                raise ValueError(f"{questions}: invalid {field} for {qid}")
         image = Path(r["image"])
         if not image.is_absolute():
             image = Path(image_root) / image
-        if not image.is_file():
-            raise FileNotFoundError(f"{qid}: missing image {image}")
         samples.append(Sample(
-            qid=qid, image=str(image), question=r["question"],
-            split=r.get("split", split if split != "all" else None),
+            qid=str(r["qid"]), image=str(image), question=r["question"],
+            chart_type=r.get("chart_type"), split=r.get("split"),
         ))
-    if not samples:
-        raise ValueError(f"{questions}: no questions for split {split}")
     return samples

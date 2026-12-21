@@ -16,7 +16,7 @@ from typing import Callable
 
 import yaml
 
-from chartlens.io import append_jsonl, completed_ids, read_jsonl, recover_last_record
+from chartlens.io import append_jsonl, completed_ids, read_jsonl
 from chartlens.schema import RECORD_DEFAULTS, Sample
 
 log = logging.getLogger("chartlens")
@@ -57,13 +57,11 @@ def run_pipeline(
     run_dir: str | Path,
     limit: int | None = None,
     model=None,
-    dataset: str = "ChartBench-VI",
 ) -> dict:
     """Run `pipeline` on each sample not yet in predictions.jsonl, appending one record each.
     If `model` is given, its generation time per question is recorded as `model_time_s`."""
     out = Path(run_dir) / PREDICTIONS
-    recover_last_record(out)
-    done = completed_ids(out, name)
+    done = completed_ids(out)
     todo = [s for s in samples if s.qid not in done]
     if limit is not None:
         todo = todo[:limit]
@@ -80,17 +78,11 @@ def run_pipeline(
                 empty_cuda_cache()
             log.exception("qid=%s failed", sample.qid)
             result = {"stop_reason": "oom" if oom else "error", "error": repr(e)}
-        latency_ms = round((time.perf_counter() - start) * 1000)
         record = {
             "qid": sample.qid, "config": name, "chart_type": sample.chart_type,
             **RECORD_DEFAULTS, **result,
-            "latency_s": latency_ms / 1000,
-            "dataset": dataset, "id": sample.qid, "latency_ms": latency_ms,
+            "latency_s": round(time.perf_counter() - start, 3),
         }
-        # Keep the original pipeline keys for existing clients and notebooks.
-        record["model_calls"] = record["num_model_calls"]
-        record["tool_calls"] = record["num_tool_calls"]
-        record["status"] = "ok" if record["prediction"] is not None else "failed"
         if model is not None:
             record["model_time_s"] = round(model.total_model_time_s - model_time0, 3)
         append_jsonl(out, record)
