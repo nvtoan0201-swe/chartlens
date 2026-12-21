@@ -1,0 +1,176 @@
+# ChartLens
+
+LM05: Multimodal Agents for Visual Reasoning in Question Answering on Complex Charts.
+
+Two configurations on ChartBench numeric questions (NQA), both using **Qwen2.5-VL-3B-Instruct**
+served from one shared Colab T4:
+
+- **A, direct answer.** The original image and the question go to Qwen, which returns a single number.
+- **D, fixed pipeline.** Qwen extracts keywords (series, category), then toolkit functions run in a fixed
+  order: read text → legend color → find bar → measure value along the axis.
+
+The model runs only on the shared server (Colab T4, about 7 GB in fp16). Every run calls it
+over HTTP, so running A and D needs no GPU.
+
+## Repository layout
+
+```
+configs/default.yaml               all settings (model, resolution, decoding, paths, server)
+data/README.md                     input format for questions.jsonl
+notebooks/chartlens_colab.ipynb    run A and D on Colab (calls the server)
+scripts/deploy_colab_server.sh     start the shared model server (Colab CLI)
+notebooks/chartlens_server.ipynb   start the shared model server (Colab UI)
+src/chartlens/
+  model/remote.py    RemoteQwenVL: client for the shared server (ask / chat)
+  model/qwen.py      QwenVL: inference used inside the server
+  model/parsing.py   number and keyword parsing
+  prompts.py         prompts for A and D
+  pipelines/         direct.py (A), fixed.py (D), registry
+  toolkit.py         functions D expects from its toolkit module
+  runner.py          run directory, logging, checkpoint/resume, summary
+  run.py             CLI: run a configuration
+  smoke.py           CLI: memory / image input / answer format check
+  serve.py           CLI: model server
+tests/
+```
+
+## How to run
+
+### 1. Install
+
+```bash
+git clone https://github.com/nvtoan0201-swe/chartlens.git && cd chartlens
+pip install -e ".[dev]"
+pytest
+```
+
+### 2. Connect to the shared server
+
+Use the URL and token printed when the server was started (see [Shared model server](#shared-model-server)):
+
+```bash
+export CHARTLENS_URL=https://xxxx.trycloudflare.com
+export CHARTLENS_TOKEN=<token>
+python -m chartlens.smoke        # expect: raw output '21', parsed 21.0
+```
+
+The client refuses to connect if the server's `model` settings differ from `configs/default.yaml`.
+
+### 3. Put the data in place
+
+Place `questions.jsonl` and the images folder (format in `data/README.md`):
+
+```
+data/questions.jsonl
+data/images/...
+```
+
+Or point to them anywhere with `--set data.questions=... data.image_root=...`.
+
+### 4. Run A and D on dev
+
+```bash
+python -m chartlens.run --pipeline A --split dev
+python -m chartlens.run --pipeline D --split dev   # needs the toolkit module, see Integration
+```
+
+On Colab, open `notebooks/chartlens_colab.ipynb` (a CPU runtime is enough) and run the cells top to bottom.
+Results are written to Google Drive.
+
+### 5. Test split
+
+Run the test split only after freezing the following on dev: model revision, `min_pixels`/`max_pixels`,
+decoding, prompts and the scoring rule.
+
+```bash
+python -m chartlens.run --pipeline A --split test
+python -m chartlens.run --pipeline D --split test
+```
+
+Predictions are in `runs/A_test/predictions.jsonl` and `runs/D_test/predictions.jsonl`.
+
+### Useful options
+
+| option | meaning |
+|---|---|
+| `--split dev\|test\|all` | filter questions by their `split` field |
+| `--limit N` | run at most N new questions (quick checks) |
+| `--run-name NAME` | write to `runs/NAME` instead of `runs/<pipeline>_<split>` |
+| `--set key.sub=value ...` | override a config value, e.g. `data.questions=/path/q.jsonl` |
+
+## Outputs
+
+Each run directory `runs/<pipeline>_<split>/` contains:
+
+| file | content |
+|---|---|
+| `predictions.jsonl` | one record per question |
+| `summary.json` | counts, stop reasons, mean latency/model time, call totals |
+| `config.yaml`, `env.json`, `run.log` | exact config, package versions, full log |
+| `artifacts/` | D: image with the located bar marked (`<qid>_bar.png`) |
+
+Each line of `predictions.jsonl` looks like this:
+
+```json
+{"qid": "2754", "config": "D", "chart_type": "vertical_grouped",
+ "prediction": 35.2, "raw_output": "{\"series\": \"Malaysia\", \"category\": \"2016\"}",
+ "num_model_calls": 1, "num_tool_calls": 4, "model_time_s": 0.61, "latency_s": 2.41,
+ "stop_reason": "answered", "error": null, "trace": {"keywords": {}, "ocr": [], "bar": {}}}
+```
+
+- `prediction` is `null` when there is no valid answer, and counts as wrong when scored.
+- `latency_s` is wall-clock time per question, including network and server queueing.
+  `model_time_s` is generation time on the server only. Use it when comparing configurations.
+- Stop reasons:
+  - both: `answered`, `oom`, `error`
+  - A: `no_number`
+  - D: `keyword_parse_failed`, `not_found:<step>`, `not_implemented:<step>`, `tool_error:<step>`
+
+### Resume and re-run
+
+- **Resume:** run the same command again. Questions already in `predictions.jsonl` are skipped.
+  On Colab, keep `run.output_dir` on Drive.
+- **Start over:** delete the run directory, or use a new `--run-name`.
+- A run will not resume if `model` or `seed` changed since it started.
+
+## Shared model server
+
+One server serves every run. Start it from a terminal with the Colab CLI installed
+(`uv tool install google-colab-cli`) and logged in (`colab sessions`):
+
+```bash
+scripts/deploy_colab_server.sh      # T4 session, upload code, load model, open tunnel, smoke test
+colab stop -s chartlens-server      # stop it (it uses compute units while running)
+```
+
+The script prints the `CHARTLENS_URL` and `CHARTLENS_TOKEN` exports and saves them in
+`~/.config/chartlens/`. Re-run it to redeploy: the token is kept, but the URL changes.
+`notebooks/chartlens_server.ipynb` does the same from the Colab UI.
+
+Limits:
+- The server lives only as long as the Colab session.
+- Requests are handled one at a time.
+- The client retries gateway errors (502/503/504/524).
+
+## Integration
+
+**Calling the model** (any configuration):
+
+```python
+from chartlens.config import load_config
+from chartlens.model import load_model
+
+model = load_model(load_config("configs/default.yaml"))   # client for the shared server
+model.ask(image, "question")                              # PIL image or path + text -> str
+model.chat([{"role": "user", "content": [
+    {"type": "image", "image": image}, {"type": "text", "text": "..."}]}])
+model.num_calls, model.total_model_time_s
+```
+
+**Toolkit for D:** the module named by `toolkit` in the config (default `chartlens.tools`)
+must provide the four functions in `src/chartlens/toolkit.py`. On failure, raise
+`chartlens.toolkit.ToolNotFound`. Sample 2754 (Malaysia, 2016) should pass every step.
+
+**New configuration:** write a callable `Sample -> dict` that returns the record keys
+in `chartlens/schema.py`, then register it in `chartlens/pipelines/__init__.py`. The runner,
+logging and resume work unchanged.

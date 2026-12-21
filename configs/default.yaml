@@ -1,0 +1,30 @@
+# Settings shared by all configurations.
+# Freeze model.revision, image resolution and decoding on the dev split before
+# running the test split, and never change them between configurations.
+seed: 42
+
+model:
+  name: Qwen/Qwen2.5-VL-3B-Instruct
+  revision: main              # pin to a commit hash once the model is frozen
+  dtype: float16              # T4 has no native bfloat16
+  attn_implementation: sdpa   # flash-attention is not supported on T4
+  device_map: auto
+  min_pixels: 200704          # 256 * 28 * 28
+  max_pixels: 1003520         # 1280 * 28 * 28, fits a 15 GB T4
+  max_new_tokens: 64          # decoding is always greedy (do_sample=False)
+
+data:
+  questions: data/questions.jsonl   # no gold answers inside
+  image_root: data/images
+
+backend: remote               # all runs call the shared server; the server itself loads the model
+server:                       # url from env CHARTLENS_URL (or set here), token from env CHARTLENS_TOKEN
+  url: null
+  timeout: 300                # seconds per request, including waiting in the server queue
+  retries: 3
+
+toolkit: chartlens.tools      # module used by D (contract: src/chartlens/toolkit.py)
+
+run:
+  output_dir: runs
+  save_artifacts: true        # annotated / intermediate images under <run>/artifacts
