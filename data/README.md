@@ -9,9 +9,10 @@ with `"split": "dev"`. The example illustrates the format only.
 
 ## V7 handoff from TV1
 
-Prepare one package per split, each containing `images/` and `questions.jsonl`.
-The [V7 input example](../docs/interfaces.md#tv1-data) requires coordination
-with TV2 before the current runner can consume it directly.
+The [TV1 preparation guide](../docs/tv1.md) explains how to build each split.
+Each package contains `images/`, `questions.jsonl` for the
+[V7 interface](../docs/interfaces.md#tv1-data) and `questions.runner.jsonl`
+with the same questions keyed by `qid` and tagged by `split` for the current loader.
 
 `questions.jsonl`, one question per line:
 
