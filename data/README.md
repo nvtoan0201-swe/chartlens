@@ -1,15 +1,37 @@
-# Input format
+# ChartLens data formats
 
-Questions and images. Gold answers stay in a separate file that pipelines never read.
+## Current loader
+
+The [default config](../configs/default.yaml) reads `data/questions.jsonl`
+and `data/images/`. Follow the [current example](example_questions.jsonl)
+for the loader's `qid` and `split` fields. The default CLI selects rows
+with `"split": "dev"`. The example illustrates the format only.
+
+## V7 handoff from TV1
+
+Prepare one package per split, each containing `images/` and `questions.jsonl`.
+The [V7 input example](../docs/interfaces.md#tv1-data) requires coordination
+with TV2 before the current runner can consume it directly.
 
 `questions.jsonl`, one question per line:
 
 | field        | type | notes                                                                 |
 |--------------|------|-----------------------------------------------------------------------|
-| `qid`        | str  | unique question id, shared key across configurations                      |
+| `id`         | str  | unique question ID shared across configurations, preserve leading zeros |
 | `image`      | str  | path relative to `data.image_root` (or absolute)                      |
-| `question`   | str  | numeric question (NQA)                                                |
-| `chart_type` | str  | `vertical_grouped`, `horizontal_grouped`, or `vertical_simple_labeled` |
-| `split`      | str  | `dev` or `test` (split by image; sample 2754 is in `dev`)             |
+| `question`   | str  | one Vietnamese numeric question (NQA) per image                        |
 
-See `example_questions.jsonl` for the format. Images go in `data/images/` (git-ignored).
+Keep answers, units, chart types, source paths and `table_id` in separate evaluation files.
+Do not pass these files to the pipelines. Keep the data packages out of Git.
+
+## V7 sampling plan
+
+Target 10 dev images from train and 50 test images for each of:
+
+- `vertical_multi`, `horizontal_multi`
+- `vertical_single`, `horizontal_single`
+- `vertical_single_wi_anno`, `horizontal_single_wi_anno`
+
+Before inference, check that dev and test share no source table IDs. If sample 2754
+or a variant helped tune prompts or tools, exclude the entire table from the main
+evaluation. Freeze the audited IDs and labels first. Report the actual sample counts.
