@@ -25,6 +25,12 @@ server:                       # url from env CHARTLENS_URL (or set here), token 
 
 toolkit: chartlens.tools      # module used by D (contract: src/chartlens/toolkit.py)
 
+agent:                        # provisional development limits for C
+  max_turns: 6                # includes invalid responses and the final answer
+  timeout_s: 300              # wall-clock budget per question, checked between steps
+  max_zoom: 4                 # integer magnification per zoom
+  max_pixels: 8000000         # bound each intermediate image before allocation
+
 run:
   output_dir: runs
   save_artifacts: true        # annotated / intermediate images under <run>/artifacts

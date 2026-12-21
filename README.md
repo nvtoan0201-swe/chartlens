@@ -2,15 +2,17 @@
 
 LM05: Multimodal Agents for Visual Reasoning in Question Answering on Complex Charts.
 
-Two configurations on ChartBench numeric questions (NQA), both using **Qwen2.5-VL-3B-Instruct**
+Three configurations on ChartBench numeric questions (NQA), all using **Qwen2.5-VL-3B-Instruct**
 served from one shared Colab T4:
 
 - **A, direct answer.** The original image and the question go to Qwen, which returns a single number.
+- **C, crop and zoom agent.** Qwen answers immediately or requests one image operation per turn.
+  The agent validates the request and returns the actual image to Qwen. No OCR or D toolkit is needed.
 - **D, fixed pipeline.** Qwen extracts keywords (series, category), then toolkit functions run in a fixed
   order: read text → legend color → find bar → measure value along the axis.
 
 The model runs only on the shared server (Colab T4, about 7 GB in fp16). Every run calls it
-over HTTP, so running A and D needs no GPU.
+over HTTP, so the client needs no GPU.
 
 ## Repository layout
 
@@ -24,8 +26,9 @@ src/chartlens/
   model/remote.py    RemoteQwenVL: client for the shared server (ask / chat)
   model/qwen.py      QwenVL: inference used inside the server
   model/parsing.py   number and keyword parsing
-  prompts.py         prompts for A and D
-  pipelines/         direct.py (A), fixed.py (D), registry
+  prompts.py         prompts for A, C and D
+  pipelines/         direct.py (A), agent.py (C), fixed.py (D), registry
+  views.py           crop, zoom and coordinate transforms back to the input image
   toolkit.py         functions D expects from its toolkit module
   runner.py          run directory, logging, checkpoint/resume, summary
   run.py             CLI: run a configuration
@@ -67,27 +70,29 @@ data/images/...
 
 Or point to them anywhere with `--set data.questions=... data.image_root=...`.
 
-### 4. Run A and D on dev
+### 4. Run A, C and D on dev
 
 ```bash
 python -m chartlens.run --pipeline A --split dev
+python -m chartlens.run --pipeline C --split dev --limit 1
 python -m chartlens.run --pipeline D --split dev   # needs the toolkit module, see Integration
 ```
 
-On Colab, open `notebooks/chartlens_colab.ipynb` (a CPU runtime is enough) and run the cells top to bottom.
+For A and D on Colab, open `notebooks/chartlens_colab.ipynb` (a CPU runtime is enough) and run the cells top to bottom.
 Results are written to Google Drive.
 
 ### 5. Test split
 
 Run the test split only after freezing the following on dev: model revision, `min_pixels`/`max_pixels`,
-decoding, prompts and the scoring rule.
+decoding, prompts, agent limits and the scoring rule.
 
 ```bash
 python -m chartlens.run --pipeline A --split test
+python -m chartlens.run --pipeline C --split test
 python -m chartlens.run --pipeline D --split test
 ```
 
-Predictions are in `runs/A_test/predictions.jsonl` and `runs/D_test/predictions.jsonl`.
+Predictions are in `runs/<pipeline>_test/predictions.jsonl`.
 
 ### Useful options
 
@@ -98,6 +103,49 @@ Predictions are in `runs/A_test/predictions.jsonl` and `runs/D_test/predictions.
 | `--run-name NAME` | write to `runs/NAME` instead of `runs/<pipeline>_<split>` |
 | `--set key.sub=value ...` | override a config value, e.g. `data.questions=/path/q.jsonl` |
 
+## Configuration C
+
+After installing the dev dependencies, run `python -m pytest -q tests/test_agent.py` offline.
+The tests generate images locally and script model replies. No Colab credentials, model weights or
+dataset are needed. To also exercise the remote API in memory, install the optional test clients
+with `python -m pip install fastapi httpx httpx2` and run `python -m pytest -q tests/test_remote.py`.
+
+For a real run on Windows PowerShell, supply the shared server URL and token through the environment
+and put the dev questions and images in place as above. From the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m chartlens.smoke
+.\.venv\Scripts\python.exe -m chartlens.run --pipeline C --split dev --limit 1
+```
+
+Each question starts with image 0 and a fresh conversation. Example sequence of model replies,
+one JSON object per turn:
+
+```jsonl
+{"action":"crop","image_id":0,"box":[100,50,300,150]}
+{"action":"zoom","image_id":1,"factor":2}
+{"action":"answer","value":12.5}
+```
+
+Use integer pixels in the selected image, with right and bottom edges excluded. Every successful
+operation creates a new image ID. Earlier IDs remain selectable. Only the original and most recent
+view are sent with the text history. To map a point back to the original, use
+`View.to_original(x, y)` or add `(x / scale, y / scale)` to the recorded origin.
+
+The `agent` settings in `configs/default.yaml` are provisional. Every model call consumes one turn,
+including retries. A valid numeric answer on the final turn counts. The wall-clock timeout is
+checked between steps. It cannot interrupt an in-flight request, but a late answer is discarded.
+Use a new run name for changes to the prompt or limits, for example:
+
+```bash
+python -m chartlens.run --pipeline C --split dev --run-name C_dev_4turns --set agent.max_turns=4
+```
+
+Inspect `trace.turns` in each prediction for the raw replies, validation status, tool results and
+image paths. Invalid JSON, bad arguments and forbidden actions produce feedback for the next turn.
+They have `executed: false` and do not count as tool calls. A tool that ran and failed counts once.
+There is no fallback to another configuration.
+
 ## Outputs
 
 Each run directory `runs/<pipeline>_<split>/` contains:
@@ -107,7 +155,7 @@ Each run directory `runs/<pipeline>_<split>/` contains:
 | `predictions.jsonl` | one record per question |
 | `summary.json` | counts, stop reasons, mean latency/model time, call totals |
 | `config.yaml`, `env.json`, `run.log` | exact config, package versions, full log |
-| `artifacts/` | D: image with the located bar marked (`<qid>_bar.png`) |
+| `artifacts/` | C: intermediate views linked from the trace. D: marked bar (`<qid>_bar.png`) |
 
 Each line of `predictions.jsonl` looks like this:
 
@@ -122,8 +170,9 @@ Each line of `predictions.jsonl` looks like this:
 - `latency_s` is wall-clock time per question, including network and server queueing.
   `model_time_s` is generation time on the server only. Use it when comparing configurations.
 - Stop reasons:
-  - both: `answered`, `oom`, `error`
+  - all: `answered`, `oom`, `error`
   - A: `no_number`
+  - C: `max_turns`, `timeout`, `model_error`
   - D: `keyword_parse_failed`, `not_found:<step>`, `not_implemented:<step>`, `tool_error:<step>`
 
 ### Resume and re-run
@@ -131,7 +180,7 @@ Each line of `predictions.jsonl` looks like this:
 - **Resume:** run the same command again. Questions already in `predictions.jsonl` are skipped.
   On Colab, keep `run.output_dir` on Drive.
 - **Start over:** delete the run directory, or use a new `--run-name`.
-- A run will not resume if `model` or `seed` changed since it started.
+- A run will not resume if `model` or `seed` changed since it started. C also checks `agent`.
 
 ## Shared model server
 

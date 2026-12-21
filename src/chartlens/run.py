@@ -1,6 +1,7 @@
 """Run one configuration on a split.
 
     python -m chartlens.run --pipeline A --split dev
+    python -m chartlens.run --pipeline C --split dev --limit 1
     python -m chartlens.run --pipeline D --split test --set data.questions=/path/q.jsonl
 
 Re-running the same command resumes: questions already in predictions.jsonl are skipped.
@@ -30,6 +31,8 @@ def main(argv: list[str] | None = None) -> dict:
     args = p.parse_args(argv)
 
     cfg = load_config(args.config, args.set)
+    if args.pipeline != "C":
+        cfg.pop("agent", None)  # Agent limits should not invalidate A/D checkpoints.
     run_dir = start_run(Path(cfg["run"]["output_dir"]) / (args.run_name or f"{args.pipeline}_{args.split}"), cfg)
     samples = load_samples(cfg["data"]["questions"], cfg["data"]["image_root"], args.split)
 

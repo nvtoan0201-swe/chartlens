@@ -24,8 +24,8 @@ class EchoModel:
         return f"{type(image).__name__} {image.size} {max_new_tokens}"
 
 
-def connect(monkeypatch, token="secret", expected_model=MODEL_CFG):
-    http = TestClient(create_app(EchoModel(), "secret", MODEL_CFG))
+def connect(monkeypatch, token="secret", expected_model=MODEL_CFG, server_model=None):
+    http = TestClient(create_app(server_model or EchoModel(), "secret", MODEL_CFG))
 
     def request(self, method, path, payload=None):
         resp = http.request(method, path, json=payload, headers={"Authorization": f"Bearer {self.token}"})
@@ -81,3 +81,54 @@ def test_from_config_reads_url_and_token_from_env(monkeypatch):
     monkeypatch.setenv("CHARTLENS_URL", "https://x.trycloudflare.com")
     RemoteQwenVL.from_config(cfg)
     assert seen == {"url": "https://x.trycloudflare.com", "token": "t"}
+
+
+def test_agent_cli_remote_roundtrip_and_resume(tmp_path, monkeypatch):
+    """Run the real CLI, transport codecs, FastAPI handlers and runner without a GPU."""
+    from pathlib import Path
+
+    from chartlens import run
+    from chartlens.io import read_jsonl, write_jsonl
+
+    class ScriptedQwen:
+        num_calls = 0
+        received = []
+
+        def chat(self, messages, max_new_tokens=None):
+            self.received.append([item["image"] for m in messages if m["role"] == "user"
+                                  for item in m["content"] if item["type"] == "image"])
+            self.num_calls += 1
+            return [
+                '{"action":"crop","image_id":0,"box":[5,10,25,20]}',
+                '{"action":"zoom","image_id":1,"factor":2}',
+                '{"action":"answer","value":42}',
+            ][self.num_calls - 1]
+
+    server = ScriptedQwen()
+    client = connect(monkeypatch, server_model=server)
+    monkeypatch.setattr(run, "load_model", lambda cfg: client)
+    config = Path("configs/default.yaml").resolve()
+    monkeypatch.chdir(tmp_path)
+    chart = Image.new("RGB", (50, 40), "white")
+    chart.paste("blue", (5, 10, 25, 20))
+    chart.save("chart.png")
+    write_jsonl("questions.jsonl", [
+        {"qid": "test-1", "split": "dev", "image": "chart.png", "question": "Giá trị cột xanh?"},
+    ])
+    args = ["--pipeline", "C", "--config", str(config), "--split", "dev", "--set",
+            "data.questions=questions.jsonl", "data.image_root=.", "run.save_artifacts=false",
+            "agent.max_turns=3"]
+    summary = run.main(args)
+    assert summary["stop_reasons"] == {"answered": 1}
+    assert summary["total_model_calls"] == 3 and summary["total_tool_calls"] == 2
+    assert [[im.size for im in group] for group in server.received] == [
+        [(50, 40)], [(50, 40), (20, 10)], [(50, 40), (40, 20)]]
+    assert server.received[-1][-1].getpixel((3, 3)) == (0, 0, 255)
+    assert run.main(args) == summary and server.num_calls == 3
+    directory = Path("runs/C_dev")
+    assert not (directory / "artifacts").exists()
+    record, = read_jsonl(directory / "predictions.jsonl")
+    assert record["qid"] == "test-1" and record["config"] == "C" and record["prediction"] == 42
+    assert len(record["trace"]["turns"]) == 3
+    with pytest.raises(SystemExit, match="agent"):
+        run.main([*args[:-1], "agent.max_turns=4"])

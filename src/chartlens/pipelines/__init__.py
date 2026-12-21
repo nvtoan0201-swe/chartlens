@@ -5,17 +5,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from chartlens.pipelines.agent import CropZoomAgent
 from chartlens.pipelines.direct import DirectAnswer
 from chartlens.pipelines.fixed import FixedPipeline
 from chartlens.toolkit import load_toolkit
 
-PIPELINES = ("A", "D")
+PIPELINES = ("A", "C", "D")
 
 
 def build_pipeline(name: str, model, cfg: dict, run_dir: str | Path):
     artifact_dir = Path(run_dir) / "artifacts" if cfg["run"].get("save_artifacts") else None
     if name == "A":
         return DirectAnswer(model)
+    if name == "C":
+        return CropZoomAgent(model, cfg["agent"], artifact_dir=artifact_dir)
     if name == "D":
         return FixedPipeline(model, load_toolkit(cfg["toolkit"]), artifact_dir=artifact_dir)
     raise ValueError(f"Unknown pipeline {name!r}; choose from {PIPELINES}")
