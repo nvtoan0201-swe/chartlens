@@ -80,6 +80,10 @@ data/images/...
 
 Or point to them anywhere with `--set data.questions=... data.image_root=...`.
 
+For the Vietnamese dev split, extract `data/runner/dev60_runner.zip` into `data/`
+if those paths are unused. The archive contains the runner's `qid` and `split`
+fields. Keep other splits in separate directories.
+
 ### 4. Run A, C and D on dev
 
 ```bash
@@ -151,9 +155,12 @@ Use a new run name for changes to the prompt or limits, for example:
 python -m chartlens.run --pipeline C --split dev --run-name C_dev_4turns --set agent.max_turns=4
 ```
 
-Inspect `trace.turns` in each prediction for the raw replies, validation status, tool results and
-image paths. Invalid JSON, bad arguments and forbidden actions produce feedback for the next turn.
-They have `executed: false` and do not count as tool calls. A tool that ran and failed counts once.
+Each entry in `trace.turns` has `type: "turn"` and represents one model call, including retries
+and calls that failed before a reply arrived. A named tool request includes a `tool` object,
+for example `{"name":"crop","executed":true}`. Rejected requests have `tool.executed: false`.
+Answers and malformed JSON have no `tool` object. Count only `tool.executed: true` entries,
+including failed executions. The original turn-level `executed` flag is kept for compatibility.
+Inspect the raw reply, validation status, command, result and image path when available.
 There is no fallback to another configuration.
 
 ## Outputs

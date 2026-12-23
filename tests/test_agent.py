@@ -50,6 +50,25 @@ def test_answer_without_tools(samples, tmp_path):
     assert not (tmp_path / "artifacts").exists()
 
 
+def test_tv1_turns_distinguish_requested_and_executed_tools(samples, tmp_path):
+    model = ScriptedModel(CROP, "bad JSON", '{"action":"read_text","image_id":0}',
+                          '{"action":"zoom","image_id":7,"factor":2}', ZOOM, ANSWER)
+    out = make_agent(model, tmp_path, max_turns=6)(samples[0])
+    turns = out["trace"]["turns"]
+    assert len(turns) == out["num_model_calls"] == 6
+    assert all(t["type"] == "turn" for t in turns)
+    assert [t.get("tool") for t in turns] == [
+        {"name": "crop", "executed": True},
+        None,
+        {"name": "read_text", "executed": False},
+        {"name": "zoom", "executed": False},
+        {"name": "zoom", "executed": True},
+        None,
+    ]
+    assert all(t["executed"] == t.get("tool", {}).get("executed", False) for t in turns)
+    assert sum(t["tool"]["executed"] for t in turns if "tool" in t) == out["num_tool_calls"] == 2
+
+
 def test_nested_views_reattempt_and_last_answer(samples, tmp_path):
     model = ScriptedModel(CROP, "bad JSON", ZOOM, '{"action":"crop","image_id":2,"box":[3,5,13,9]}',
                           '{"action":"zoom","image_id":1,"factor":3}', ANSWER)
@@ -140,6 +159,7 @@ def test_pixel_limit_and_failed_execution(samples, tmp_path, monkeypatch):
     out = make_agent(ScriptedModel(CROP, ANSWER), tmp_path)(samples[0])
     assert out["num_tool_calls"] == 1 and out["prediction"] == 6.2
     assert out["trace"]["turns"][0]["status"] == "tool_error"
+    assert out["trace"]["turns"][0]["tool"] == {"name": "crop", "executed": True}
 
 
 @pytest.mark.parametrize("error, reason", [
@@ -149,7 +169,9 @@ def test_failed_chat_preserves_trace(samples, tmp_path, error, reason):
     out = make_agent(ScriptedModel(CROP, error), tmp_path)(samples[0])
     assert out["stop_reason"] == reason and out["prediction"] is None
     assert (out["num_model_calls"], out["num_tool_calls"]) == (2, 1)
-    assert out["trace"]["turns"][-1]["status"] == reason
+    failed = out["trace"]["turns"][-1]
+    assert failed["status"] == reason and failed["type"] == "turn"
+    assert "tool" not in failed and not failed["executed"]
 
 
 def test_late_answer_is_not_accepted(monkeypatch, samples, tmp_path):

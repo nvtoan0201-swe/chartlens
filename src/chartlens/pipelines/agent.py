@@ -112,7 +112,8 @@ class CropZoomAgent:
                 previous_image_message = message
             messages.append(message)
 
-            turn = {"turn": index + 1, "executed": False}
+            # The TV1 auditor must count the call even if chat raises before returning text.
+            turn = {"type": "turn", "turn": index + 1, "executed": False}
             turns.append(turn)
             result["num_model_calls"] += 1
             try:
@@ -157,6 +158,10 @@ class CropZoomAgent:
         except (ValueError, RecursionError):
             turn["status"] = "invalid_json"
             return "Invalid JSON. Return one JSON object with unique keys.", None
+
+        action = command.get("action") if isinstance(command, dict) else None
+        if isinstance(action, str) and action and action != "answer":
+            turn["tool"] = {"name": action, "executed": False}
         try:
             _validate(command, views, self.limits)
         except PermissionError as exc:
@@ -171,7 +176,8 @@ class CropZoomAgent:
             turn["status"] = "answered"
             return "", None
 
-        turn["executed"] = True
+        # Keep the legacy flag in sync with TV1, including calls that raise.
+        turn["executed"] = turn["tool"]["executed"] = True
         try:
             view = views[command["image_id"]].apply(command)
         except (OSError, ValueError, OverflowError, MemoryError) as exc:
