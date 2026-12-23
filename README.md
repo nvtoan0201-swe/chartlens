@@ -68,7 +68,15 @@ The client refuses to connect if the server's `model` settings differ from `conf
 
 ### 3. Put the data in place
 
-Place `questions.jsonl` and the images folder (format in `data/README.md`):
+For the [Vietnamese V7 release](https://huggingface.co/datasets/hanggio2105/chartlens-vi),
+run sections 1 and 3 of the [Colab notebook](notebooks/chartlens_colab.ipynb)
+to preview dev without a model server or Hugging Face login. For a local
+download, run `python -m chartlens.tv1.hub --split dev` from this checkout.
+Point the runner at `questions.runner.jsonl` and `images/` in the printed
+directory. See the [TV1 guide](docs/tv1.md#use-the-shared-hugging-face-dataset)
+for the Python loader and release details.
+
+For the default local paths, use the following layout.
 
 ```
 data/questions.jsonl

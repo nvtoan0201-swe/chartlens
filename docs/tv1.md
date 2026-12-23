@@ -1,8 +1,67 @@
 # TV1 · ChartBench-VI preparation and scoring
 
 The TV1 code lives in `src/chartlens/tv1/`. The existing model, tool interfaces,
-agent code, runner and shared configuration remain unchanged. See the
+agent code and runner remain unchanged. See the
 [team plan](LM05-Phan-cong-V7.pdf) and [experiment protocol](experiment.md).
+
+## Use the shared Hugging Face dataset
+
+The [public V7 R3 dataset](https://huggingface.co/datasets/hanggio2105/chartlens-vi)
+can be downloaded without an account or token. The project pins the Hub
+commit and both archive hashes in `configs/default.yaml`. Install the dev
+extra from the project root with `python -m pip install -e ".[dev]"`.
+Use a checkout that contains `src/chartlens/tv1/hub.py`.
+
+In a fresh [Colab notebook](../notebooks/chartlens_colab.ipynb) session, run
+sections 1 and 3 to preview a dev image and question. Keep the TV1 branch
+selected until the loader is merged. The default preview needs no Drive
+mount or model server. For inference, run section 2 as well. It mounts Drive
+to save predictions. Section 6 downloads test separately and stays disabled
+until the team freezes its settings.
+
+Use one release for all four configurations. This release has 60 dev and
+300 test examples, including ID `3699`. Its IDs, questions and rendered images
+differ from the 60/299 release in Git commit `c81ea15`. Never combine the two
+sets of predictions, even for matching IDs. The notebook keeps this release's
+outputs under `runs/v7-r3-reviewed/`.
+
+For local use, run the same helper as Colab.
+
+```python
+from chartlens.schema import load_samples
+from chartlens.tv1.hub import fetch_split
+
+dev = fetch_split("dev")
+samples = load_samples(dev / "questions.runner.jsonl", dev / "images", "dev")
+print(len(samples), samples[0].qid)
+```
+
+The Hub client caches the selected ZIP. The helper validates its SHA-256,
+the question formats and the image list before unpacking to the ignored
+cache under `data/tv1/`. Unchanged images are reused. Use the returned
+directory for the runner's `data.questions` and `data.image_root` overrides.
+Existing local input paths still work without contacting the Hub.
+
+### Publish a reviewed release (TV1 only)
+
+Use a new repository under a Hugging Face account or organization. Sign in
+with write access and set `CHARTLENS_DATASET` to the full dataset ID
+(`owner/dataset-name`). Set `CHARTBENCH_ROOT` to the local parent
+directory of the reviewed release. Then run the following from PowerShell.
+
+```powershell
+python -m chartlens.tv1.publish_hub --snapshot "$env:CHARTBENCH_ROOT\v7-r3-reviewed" --repo-id $env:CHARTLENS_DATASET
+```
+
+The publisher checks the snapshot and the two archive hashes, creates
+a private dataset by default, and uploads only a dataset card, `dev.zip`
+and `test.zip`. It downloads both packages again at the new commit for
+verification. Never upload the parent folder or any private scoring files.
+Set `data.hub.repo_id`, `data.hub.revision` and `data.hub.public` in
+`configs/default.yaml` to match the verified release. For a private dataset,
+each reader needs their own access and login. Never share an upload token.
+The optional `CHARTLENS_DATASET` override selects a mirror's default revision.
+The same two archive checksums are required on mirrors.
 
 ## Reproduce the working set
 
