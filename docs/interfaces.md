@@ -103,6 +103,27 @@ each raw reply, validation outcome, parameters, execution flag and result.
 Count repair turns. Accept a valid answer on the final turn. On exhaustion
 without an answer, record a null prediction and the stop reason.
 
+### Configuration C checks
+
+- **Coordinates for TV3.** Use `View.to_original(x, y)` from
+  [views.py](../src/chartlens/views.py) on each corner of a box. A view's
+  origin already includes all parent crops and its scale includes all zooms.
+  Keep fractional coordinates until a pixel operation needs integers. Keep
+  right and bottom edges exclusive. For example, after a crop at (100, 50)
+  and a 2x zoom, crop again at (30, 10). The new origin is (115, 55) and
+  (10, 10) maps to (120, 60). The offline test `test_mapping_to_original`
+  reproduces this example.
+- **Tools for TV2 and TV3.** The current toolkit calls `legend_color` and
+  `find_bar`. Agree on the proposed `get_color`, `locate_bar` and label
+  results above before changing those interfaces. C rejects all five
+  specialized tools, even when a toolkit is installed.
+- **Counts for TV1.** Count one model call per entry in `trace.turns`.
+  Only a nested `tool` object with `executed: true` counts as a tool call.
+  For example, a crop, a rejected OCR request, a zoom and an answer give
+  four model calls and two tool calls. A timeout before a model reply
+  still has a turn if the request started. Check failed executions separately
+  from rejected requests with [the error summary](../README.md#check-agent-c-errors-offline).
+
 ## Pipelines → TV1
 
 V7 needs one row per `(id, config)` in `predictions.jsonl`. Compare the

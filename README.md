@@ -163,6 +163,24 @@ including failed executions. The original turn-level `executed` flag is kept for
 Inspect the raw reply, validation status, command, result and image path when available.
 There is no fallback to another configuration.
 
+### Check Agent C errors offline
+
+Run this against one C predictions file. The command prints aggregate JSON,
+leaves the file unchanged and needs neither labels nor a model server.
+
+```bash
+python -m chartlens.agent_errors runs/C_dev/predictions.jsonl
+```
+
+Each rate includes its count and denominator. A zero denominator gives `null`.
+Syntax errors, invalid fields (including duplicate keys and invalid parameters)
+and forbidden actions use all received replies, including retries. A failed
+model call without a reply is counted separately. Rejected tool requests
+include both forbidden actions and named tools with invalid arguments.
+Tool failures use executed calls only. A retry is a subsequent model call
+after a rejected reply or failed tool. A successful crop followed by a zoom
+is a normal continuation. See the [handoff checks](docs/interfaces.md#configuration-c-checks).
+
 ## Outputs
 
 Each run directory `runs/<pipeline>_<split>/` contains:
