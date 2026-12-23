@@ -8,6 +8,19 @@ LM05 chart QA research code: Qwen2.5-VL-3B-Instruct inference (`model/`), config
 (`pipelines/direct.py`), configuration D (`pipelines/fixed.py`) and a model server (`serve.py`).
 See README.md for how to run.
 
+## V7 responsibilities
+
+- Check the [team handoffs](docs/requirements.md#team-handoffs) and the relevant
+  pages of the [V7 plan](docs/LM05-Phan-cong-V7.pdf) before editing.
+- Keep work within the assigned role. TV1 owns data and evaluation (page 3),
+  TV2 owns Qwen, A, D and the inference runner (page 4), TV3 owns the vision
+  tools (page 5), and TV4 owns the B/C agent loop (page 6).
+- Use the [interface guide](docs/interfaces.md) to coordinate cross-role changes.
+  During TV1 work, document required changes to other components for their owners.
+  Keep their implementations intact unless the user requests a joint change.
+- Follow the [experiment protocol](docs/experiment.md) for table-level splits,
+  label review, scoring and reporting. The V7 targets may differ from the current code.
+
 ## Experimental integrity
 
 - All settings live in `configs/default.yaml`. Do not hard-code paths, model names or decoding values.

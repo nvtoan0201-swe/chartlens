@@ -14,6 +14,16 @@ served from one shared Colab T4:
 The model runs only on the shared server (Colab T4, about 7 GB in fp16). Every run calls it
 over HTTP, so the client needs no GPU.
 
+## LM05 V7 team plan
+
+The run instructions below describe the current implementation. The V7 plan
+defines the work each team member will integrate.
+
+- [Original V7 plan (Vietnamese PDF)](docs/LM05-Phan-cong-V7.pdf)
+- [Course deliverables and team roles](docs/requirements.md#team-handoffs)
+- [Current interfaces and V7 targets](docs/interfaces.md)
+- [Experiment and scoring checklist](docs/experiment.md)
+
 ## Repository layout
 
 ```

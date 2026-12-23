@@ -21,7 +21,7 @@ model = [                        # local inference; not needed with backend: rem
     "accelerate>=0.30",
 ]
 serve = ["chartlens[model]", "fastapi>=0.110", "uvicorn>=0.29"]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "matplotlib>=3.8"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
