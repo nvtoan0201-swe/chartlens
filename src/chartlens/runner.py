@@ -27,7 +27,7 @@ PREDICTIONS = "predictions.jsonl"
 def start_run(run_dir: str | Path, cfg: dict) -> Path:
     """Create the run directory, set up logging and seeds, snapshot config and environment.
 
-    Refuses to resume a run whose model settings or seed differ from the saved snapshot,
+    Refuses to resume a run whose model settings, agent limits or seed differ from the saved snapshot,
     so one predictions file never mixes two setups.
     """
     run_dir = Path(run_dir)
@@ -37,7 +37,7 @@ def start_run(run_dir: str | Path, cfg: dict) -> Path:
     snapshot = run_dir / "config.yaml"
     if snapshot.exists():
         old = yaml.safe_load(snapshot.read_text(encoding="utf-8"))
-        for key in ("model", "seed"):
+        for key in ("model", "seed", "agent"):
             if old.get(key) != cfg.get(key):
                 raise SystemExit(
                     f"{run_dir}: '{key}' differs from the saved run config. "
