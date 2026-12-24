@@ -16,6 +16,17 @@ model:
 data:
   questions: data/questions.jsonl   # no gold answers inside
   image_root: data/images
+  hub:  # Optional TV1 inputs. Only used by chartlens.tv1.hub.
+    repo_id: hanggio2105/chartlens-vi
+    revision: 5de1dccb578dc1dbc4089227b863d2358a9f94c5
+    public: true
+    cache_dir: data/tv1/hub
+    dev:
+      count: 60
+      sha256: 0db9c215385a538dfec606f8e7d5d78df3675d131fec2d65bf26f9915dedcfa5
+    test:
+      count: 300
+      sha256: 1df51529e832c95995fab855da8dd01a8e5a65be5a64d9ff355e845844a846b7
 
 backend: remote               # all runs call the shared server; the server itself loads the model
 server:                       # url from env CHARTLENS_URL (or set here), token from env CHARTLENS_TOKEN
