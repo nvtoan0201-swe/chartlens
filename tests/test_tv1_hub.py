@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import shlex
+import sys
 from types import SimpleNamespace
 from zipfile import ZipFile
 
@@ -82,10 +83,22 @@ def test_public_hub_and_mirror(tmp_path, config, monkeypatch):
     assert requests[1]["revision"] is None and requests[1]["token"] is None
 
 
-def test_colab_preview_keeps_test_separate(tmp_path, config, monkeypatch):
+def colab_cell(contains):
     notebook = Path(__file__).parents[1] / "notebooks/chartlens_colab.ipynb"
     cells = json.loads(notebook.read_text(encoding="utf8"))["cells"]
-    cell = next("".join(c["source"]) for c in cells if "from chartlens.tv1.hub import" in "".join(c["source"]))
+    return next("".join(c["source"]) for c in cells
+                if c["cell_type"] == "code" and contains in "".join(c["source"]))
+
+
+def test_colab_defaults_to_main(monkeypatch):
+    monkeypatch.setitem(sys.modules, "google.colab", SimpleNamespace(drive=None))
+    env = {}
+    exec(colab_cell("CODE_SOURCE = "), env)
+    assert env["CODE_SOURCE"] == "main"
+
+
+def test_colab_preview_keeps_test_separate(tmp_path, config, monkeypatch):
+    cell = colab_cell("from chartlens.tv1.hub import")
     downloads = []
 
     def download(**kwargs):

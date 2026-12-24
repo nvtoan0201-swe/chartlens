@@ -13,8 +13,9 @@ extra from the project root with `python -m pip install -e ".[dev]"`.
 Use a checkout that contains `src/chartlens/tv1/hub.py`.
 
 In a fresh [Colab notebook](../notebooks/chartlens_colab.ipynb) session, run
-sections 1 and 3 to preview a dev image and question. Keep the TV1 branch
-selected until the loader is merged. The default preview needs no Drive
+sections 1 and 3 to preview a dev image and question. The notebook clones
+`main` by default. Before PR #3 merges, select `feature/data-evaluation-hien`
+in section 1 to use the loader. The default preview needs no Drive
 mount or model server. For inference, run section 2 as well. It mounts Drive
 to save predictions. Section 6 downloads test separately and stays disabled
 until the team freezes its settings.
