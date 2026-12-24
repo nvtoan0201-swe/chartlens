@@ -39,3 +39,20 @@ toolkit: chartlens.tools      # module used by D (contract: src/chartlens/toolki
 run:
   output_dir: runs
   save_artifacts: true        # annotated / intermediate images under <run>/artifacts
+
+vision:
+  languages: vie+eng
+  ocr_scale: 2
+  timeout_s: 30
+  min_chroma: 38
+  min_fill: 0.85
+  min_component: 4
+  axis_dark: 193
+  text_dark: 165
+  color_distance: 22
+  min_label_confidence: 55
+  min_tick_confidence: 40
+  label_gap_heights: 1.65
+  ambiguity_heights: 0.35
+  tick_tolerance_px: 4
+  max_extrapolation: 0.6

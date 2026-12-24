@@ -21,7 +21,8 @@ model = [                        # local inference; not needed with backend: rem
     "accelerate>=0.30",
 ]
 serve = ["chartlens[model]", "fastapi>=0.110", "uvicorn>=0.29"]
-dev = ["pytest>=7", "huggingface-hub>=0.34"]
+vision = ["opencv-python-headless>=4.8", "pytesseract>=0.3.10"]
+dev = ["pytest>=7", "chartlens[vision]", "huggingface-hub>=0.34"]
 tv1 = ["matplotlib>=3.7", "requests>=2.31", "huggingface-hub>=0.34"]
 
 [tool.setuptools.packages.find]
