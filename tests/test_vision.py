@@ -198,3 +198,91 @@ def test_batch_ocr_pixel_boxes_preserve_text_and_confidence(monkeypatch, setting
                               [("legend", (230, 7, 328, 22), patch)], settings, False))
     assert rows == [word("legend", "Miền Đông", (230, 7, 328, 22), 92,
                          swatch=patch.box, color=BLUE)]
+
+
+def test_swatch_must_be_bar_colored_and_wide_enough(settings):
+    im = chart()
+    pen = ImageDraw.Draw(im)
+    pen.rectangle((240, 8, 270, 19), fill=(25, 49, 67))  # title ink
+    pen.rectangle((290, 7, 319, 22), fill=(222, 183, 80))  # no matching bar
+    pen.rectangle((340, 6, 345, 26), fill=RED)  # vertical glyph
+    for threshold in (38, 50):
+        layout, _ = segment(im, dict(settings, min_chroma=threshold))
+        assert layout.swatches == [Patch((200, 10, 225, 21), BLUE)]
+
+
+def test_light_bar_and_legend_retain_rgb(settings):
+    im = chart()
+    tint = (155, 220, 205)
+    pen = ImageDraw.Draw(im)
+    pen.rectangle((100, 150, 129, 299), fill=tint)
+    pen.rectangle((200, 10, 224, 20), fill=tint)
+    layout, _ = segment(im, settings)
+    assert layout.swatches[0].color == layout.bars[0].color == tint
+
+
+def test_wrap_centered_categories_only_within_group(observations):
+    from chartlens.tools.ocr import _join_categories
+
+    observations[1] = word("category", "Tìm kiếm tự", (83, 315, 179, 333))
+    observations.extend([word("other", "nhiên", (109, 338, 153, 352), confidence=87),
+                         word("other", "Nguồn", (94, 365, 168, 382)),
+                         word("other", "adjacent", (180, 336, 242, 352))])
+    _join_categories(observations)
+    name = "Tìm kiếm tự nhiên"
+    row = next(r for r in observations if r["text"] == name)
+    assert row["confidence"] == 87
+    assert row["box"] == (83, 315, 179, 352)
+    assert [part["text"] for part in row["lines"]] == ["Tìm kiếm tự", "nhiên"]
+    assert tools.locate_bar(chart(), observations, name, BLUE).edge == 150
+    _to_original(observations, lambda x, y: (100 + x / 2, 50 + y / 2))
+    assert row["lines"][1]["box"] == (154, 219, 176, 226)
+
+
+def test_wrap_horizontal_without_crossing_categories(settings):
+    from chartlens.tools.ocr import _join_categories
+
+    bars = [Patch((180, 100, 290, 150), BLUE), Patch((180, 173, 250, 223), BLUE)]
+    rows = Observations(Layout(False, 180, 180, 55, 300, bars, []), settings)
+    rows.extend([word("category", "Máy tính", (65, 104, 163, 121)),
+                 word("category", "để bàn", (94, 126, 163, 143)),
+                 word("category", "Di động", (77, 186, 162, 205))])
+    _join_categories(rows)
+    assert [r["text"] for r in rows] == ["Máy tính để bàn", "Di động"]
+    assert tools.locate_bar(chart(), rows, "Máy tính để bàn").edge == 290
+
+
+def test_period_shortcut_needs_unique_full_suffix(observations):
+    observations[1]["text"] = "Doanh số tháng 1"
+    observations[2]["text"] = "Doanh số tháng 11"
+    assert tools.locate_bar(chart(), observations, "Tháng 1", BLUE).edge == 150
+    assert tools.locate_bar(chart(), observations, "Tháng 11", BLUE).edge == 180
+    with pytest.raises(ToolNotFound, match="category"):
+        tools.locate_bar(chart(), observations, "1", BLUE)
+    observations[2]["text"] = "Lợi nhuận tháng 1"
+    with pytest.raises(ToolNotFound, match="2 matches"):
+        tools.locate_bar(chart(), observations, "Tháng 1", BLUE)
+    assert tools.locate_bar(chart(), observations, "Lợi nhuận tháng 1", BLUE).edge == 180
+
+
+def test_pipeline_binds_settings_per_run_without_global_mutation(tmp_path, monkeypatch):
+    from chartlens.pipelines import build_pipeline
+
+    cfg = load_config(Path(__file__).parents[1] / "configs/default.yaml", ["vision.min_chroma=99"])
+    observed = []
+    def capture(image, *, settings, to_original=None):
+        observed.append((settings["min_chroma"], to_original))
+
+    monkeypatch.setattr(tools, "read_text", capture)
+    fixed = build_pipeline("D", None, cfg, tmp_path)
+    shared = tools.with_settings(cfg["vision"])
+    cfg["vision"]["min_chroma"] = 50
+    next_run = tools.with_settings(cfg["vision"])
+    fixed.tools.read_text(chart())
+    shared.read_text(chart(), to_original="mapping")
+    next_run.read_text(chart())
+    assert observed == [(99, None), (99, "mapping"), (50, None)]
+    assert fixed.tools.legend_color is shared.get_color
+    assert fixed.tools.find_bar is shared.locate_bar
+    assert fixed.tools.read_value_label is shared.read_value_label
+    assert fixed.tools.measure_value is shared.measure_value

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import dist
 
 import cv2
 import numpy as np
@@ -26,6 +27,17 @@ class Layout:
     bars: list[Patch]
     swatches: list[Patch]
 
+    def groups(self):
+        """Group rectangles along the categorical axis in pixel order."""
+        axis = int(not self.vertical)
+        groups = []
+        for patch in self.bars:
+            width = patch.box[axis + 2] - patch.box[axis]
+            if not groups or patch.box[axis] - groups[-1][-1].box[axis + 2] > width * 0.4:
+                groups.append([])
+            groups[-1].append(patch)
+        return groups
+
 
 def segment(image, cfg):
     rgb = np.array(image.convert("RGB"))
@@ -46,6 +58,7 @@ def segment(image, cfg):
     # above, below or to the right of the axes.
     dark = (gray < cfg["axis_dark"]).astype(np.uint8)
     h, w = gray.shape
+
     def spine(vertical):
         k = max(3, (h if vertical else w) // 10)
         kernel = np.ones((k, 1) if vertical else (1, k), np.uint8)
@@ -82,6 +95,13 @@ def segment(image, cfg):
     if len(best) < 2 or len(best) != len(candidates):
         raise ToolNotFound("bars: no reliable shared baseline")
     best.sort(key=lambda p: p.box[int(not direction)])
+    # Glyph stems can also be solid colored rectangles. A swatch should
+    # be square or wider and correspond to a color inside the plot.
+    swatches = [
+        s for s in swatches
+        if s.box[2] - s.box[0] >= s.box[3] - s.box[1]
+        and any(dist(s.color, p.color) <= cfg["color_distance"] for p in best)
+    ]
     layout = Layout(direction, baseline, left, top, bottom, best, swatches)
 
     # Strip grid and spines including short tick strokes. Preserve text outside them.

@@ -6,7 +6,9 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import combinations
+from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
 
@@ -39,6 +41,11 @@ def _lookup(ocr, role, name):
     key = _key(name)
     pool = [r for r in ocr if r["role"] == role]
     hits = [r for r in pool if _key(r["text"]) == key]
+    # A question can refer to a period without the metric printed before it.
+    # Require an entire period at the end, unique across all categories.
+    if not hits and role == "category" and re.fullmatch(
+            r"(?:thang|quy|nam|tuan|hoc ky) (?:[0-9]+|i{1,3}|iv)", key):
+        hits = [r for r in pool if _key(r["text"]).endswith(" " + key)]
     # Allow one interior OCR letter error only in longer labels. Never
     # substitute digits, isolated letters, initials or category suffixes.
     if not hits and len(key) >= 7:
@@ -74,15 +81,8 @@ def locate_bar(image, ocr, category, color=None):
     layout = ocr.layout
     axis = 0 if layout.vertical else 1
     position = _center(target["box"], axis)
-    bars = layout.bars
-    groups = []
-    for patch in bars:
-        width = patch.box[axis + 2] - patch.box[axis]
-        if not groups or patch.box[axis] - groups[-1][-1].box[axis + 2] > width * 0.4:
-            groups.append([])
-        groups[-1].append(patch)
     matches = []
-    for group in groups:
+    for group in layout.groups():
         start, end = group[0].box[axis], group[-1].box[axis + 2]
         if start <= position <= end:
             matches.append(group)
@@ -190,3 +190,13 @@ def measure_value(image, ocr, bar):
     if max(p1 - bar.edge, bar.edge - p2) > cfg["max_extrapolation"] * span:
         raise ToolNotFound("axis: edge outside calibrated range")
     return interpolate(bar.edge, p1, v1, p2, v2)
+
+
+def with_settings(settings):
+    """Bind one run's vision settings without mutating the shared module."""
+    return SimpleNamespace(
+        read_text=partial(read_text, settings=dict(settings)),
+        get_color=get_color, legend_color=legend_color,
+        locate_bar=locate_bar, find_bar=find_bar,
+        read_value_label=read_value_label, measure_value=measure_value,
+    )
