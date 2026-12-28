@@ -14,8 +14,7 @@ Use a checkout that contains `src/chartlens/tv1/hub.py`.
 
 In a fresh [Colab notebook](../notebooks/chartlens_colab.ipynb) session, run
 sections 1 and 3 to preview a dev image and question. The notebook clones
-`main` by default. To try the scoring helper before it reaches main, select
-`feature/data-evaluation-hien` in section 1. The default preview needs no Drive
+`main` by default. The default preview needs no Drive
 mount or model server. For inference, run section 2 as well. It mounts Drive
 to save predictions. Section 6 downloads test separately and stays disabled
 until the team freezes its settings.
@@ -43,14 +42,48 @@ cache under `data/tv1/`. Unchanged images are reused. Use the returned
 directory for the runner's `data.questions` and `data.image_root` overrides.
 Existing local input paths still work without contacting the Hub.
 
+## Run dev in stages
+
+Use the first 12, first 30 and then all 60 questions in the supplied order.
+Keep one run directory per configuration and stage under `runs/v7-r3-reviewed/`.
+The runner applies `--limit` to **new** questions after skipping saved IDs.
+Reusing a 12-row directory with `--limit 30` produces 42 rows.
+
+| Dev stage | Images per type | A run name | Runner and scorer limit | Rows across A–D |
+| --- | --- | --- | --- | --- |
+| 12 | 2 | `A_dev12` | `--limit 12` | 48 |
+| 30 | 5 | `A_dev30` | `--limit 30` | 120 |
+| 60 | 10 | `A_dev` | Omit `--limit` | 240 |
+
+In Colab, run sections 1–3 first. For the pilots, run one pair of commands
+at a time in a new cell before section 4. For D, replace A with D in the
+pipeline, configuration, run name and paths. Use the same naming scheme
+for B and C once their pipelines are available.
+
+```python
+!python -m chartlens.run --pipeline A --split dev --run-name A_dev12 --limit 12 {COMMON}
+!python -m chartlens.tv1.evaluate --dev-from-hub --configs A --limit 12 --predictions "{RUNS}/A_dev12/predictions.jsonl" --out "{RUNS}/A_dev12/scores.json"
+```
+
+```python
+!python -m chartlens.run --pipeline A --split dev --run-name A_dev30 --limit 30 {COMMON}
+!python -m chartlens.tv1.evaluate --dev-from-hub --configs A --limit 30 --predictions "{RUNS}/A_dev30/predictions.jsonl" --out "{RUNS}/A_dev30/scores.json"
+```
+
+If a pilot stops early, resume the identical setup with only the remaining
+count on the runner. For example, after 8 of 12 rows use `--limit 4` in
+`A_dev12`. Keep `--limit 12` on the scorer, which expects the whole prefix.
+For 60 images use sections 4 and 5.1 as written. Send TV1 each
+`predictions.jsonl` with its run name, code commit and dataset revision.
+
 ## Score dev predictions
 
-Use section 5.1 in Colab after saving predictions for A, D or both. No
+Use section 5.1 in Colab after saving all 60 predictions for A, D or both. No
 Hugging Face login or manual download is needed. For local scoring from
-the project root, use the flag below with the matching prediction paths.
+the project root, adjust the prediction paths to your run directory.
 
 ```bash
-python -m chartlens.tv1.evaluate --dev-from-hub --configs AD --predictions runs/A_dev/predictions.jsonl runs/D_dev/predictions.jsonl --out results/AD_dev.json
+python -m chartlens.tv1.evaluate --dev-from-hub --configs AD --predictions runs/v7-r3-reviewed/A_dev/predictions.jsonl runs/v7-r3-reviewed/D_dev/predictions.jsonl --out results/AD_dev.json
 ```
 
 For a 12- or 30-image pilot, pass `--limit 12` or `--limit 30` and supply
@@ -108,10 +141,8 @@ Use a fresh output folder for a rebuild so the previous audit stays intact.
 ```powershell
 python -m pip install -e ".[dev,tv1]"
 $env:CHARTBENCH_ROOT = 'E:\ChartBench'
-$env:CHARTBENCH_BUILD = 'v7-r3'
 $root = $env:CHARTBENCH_ROOT
-$build = $env:CHARTBENCH_BUILD
-$draft = Join-Path $root $build
+$draft = Join-Path $root 'v7-r3'
 python -m chartlens.tv1.fetch --source "$root\source"
 python -m chartlens.tv1.prepare --source "$root\source" --out $draft --sample-2754 illustration --seed 42
 ```
@@ -159,21 +190,26 @@ questions. The default `unknown` also holds out their table.
 
 ## Dev handoff
 
+The table lists files produced by a local draft build. For the shared R3
+runs, use the [reviewed Hub release](#run-dev-in-stages) for every stage.
+
 | Under the output directory | Audience and purpose |
 | --- | --- |
-| `dev12.zip`, `dev30.zip`, `dev60.zip` | Share with TV2–TV4 for integration. Each has equal representation of all six chart types. |
+| `dev12.zip`, `dev30.zip`, `dev60.zip` | Balanced draft subsets for local checks. The team can run each stage from the same reviewed dev download. |
 | `dev/`, `test/` | Redrawn PNGs and the two inference formats. Use the test split only after review and freeze. |
 | `private/review.html` | Open locally. Compare source and redraw, filter flagged cases and inspect questions. Keep the source directory in place. |
 | `private/label_audit.csv`, `private/checks.csv` | Target cells, units, source and provisional scoring labels, discrepancies and axis warnings. Join by ID. |
 | `private/review.jsonl`, `private/inventory.json` | Translation and rendering records, split counts and provenance. |
 | `private/dev.answers.jsonl`, `private/test.answers.jsonl` | TV1 scoring inputs. Keep test labels private. |
 
-After extracting a ZIP, point the existing CLI at `questions.runner.jsonl`
-and its sibling `images/` directory. This example uses the first 12 dev
-images directly, with the shared server already configured.
+To run locally in PowerShell, configure the shared server and fetch the
+reviewed dev inputs. This example runs and scores the first 12 images.
 
 ```powershell
-python -m chartlens.run --pipeline A --split dev --limit 12 --run-name A_dev12 --set "data.questions=$draft\dev\questions.runner.jsonl" "data.image_root=$draft\dev\images" "run.output_dir=$root\runs\$build"
+$dev = python -m chartlens.tv1.hub --split dev
+if ($LASTEXITCODE -ne 0) { throw "Dev download failed" }
+python -m chartlens.run --pipeline A --split dev --limit 12 --run-name A_dev12 --set "data.questions=$dev\questions.runner.jsonl" "data.image_root=$dev\images" "run.output_dir=runs/v7-r3-reviewed"
+python -m chartlens.tv1.evaluate --dev-from-hub --configs A --limit 12 --predictions runs/v7-r3-reviewed/A_dev12/predictions.jsonl --out results/A_dev12.json
 ```
 
 `questions.jsonl` contains only `id`, `image` and `question` as specified by V7.
@@ -227,17 +263,27 @@ Use the same test package for all four configurations.
 
 ## Evaluation
 
-Run the [notebook](../notebooks/tv1_evaluation.ipynb) with the environment
-variables above or call the evaluator directly. To check A on 12 dev images,
-run this command against the draft.
+The [private notebook](../notebooks/tv1_evaluation.ipynb) opens
+`CHARTBENCH_ROOT/v7-r3-reviewed` by default. Set `CHARTBENCH_BUILD` explicitly
+to select another snapshot. Check the printed path and state before scoring.
+For the shared R3 release, start the notebook from this environment or run
+the CLI example for A on 12 dev images.
 
 ```powershell
-python -m chartlens.tv1.evaluate --configs A --limit 12 --answers "$draft\private\dev.answers.jsonl" --predictions "$root\runs\$build\A_dev12\predictions.jsonl" --out "$root\results\$build\A_dev12.json"
+$root = $env:CHARTBENCH_ROOT
+$env:CHARTBENCH_BUILD = 'v7-r3-reviewed'
+$build = $env:CHARTBENCH_BUILD
+python -m chartlens.tv1.evaluate --configs A --limit 12 --answers "$root\$build\private\dev.answers.jsonl" --predictions "$root\runs\$build\A_dev12\predictions.jsonl" --out "$root\results\$build\A_dev12.json"
 ```
 
 For the full comparison omit `--limit`, select `--configs ABCD` and pass all
 four prediction paths after `--predictions`. Duplicate, missing or unexpected
-keys and pending labels halt scoring. A recorded failure is an incorrect answer.
+keys and pending labels halt scoring. Each null prediction needs a failure
+`stop_reason` such as `timeout` or `no_number`. Valid failures count as incorrect.
+The current runner can omit `split` and `dataset`. When present, `split` must
+match the answer split and `dataset` must match the answer dataset or, if
+absent from the labels, the canonical `data.hub.repo_id` in `configs/default.yaml`.
+These checks also apply when `--strict-trace` is off.
 
 ### Numeric answers
 

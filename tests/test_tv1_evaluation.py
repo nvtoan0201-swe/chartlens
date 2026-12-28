@@ -3,13 +3,15 @@
 import csv
 from decimal import Decimal
 import json
+from pathlib import Path
 import sys
 
 import pytest
 
+from chartlens.config import load_config
 from chartlens.model.parsing import parse_number
 from chartlens.tv1.answers import parse_answer
-from chartlens.tv1.evaluate import evaluate, main
+from chartlens.tv1.evaluate import evaluate, load_pairs, main
 from chartlens.tv1.report import write_report
 from chartlens.tv1.trace import audit_calls
 
@@ -50,6 +52,81 @@ def label():
     return dict(table_id="t", chart_type="vertical_single", answer="6.2", unit="%")
 
 
+@pytest.mark.parametrize("fields,issue", [
+    ({}, "stop_reason"),
+    (dict(stop_reason=None), "stop_reason"),
+    (dict(stop_reason="  "), "stop_reason"),
+    (dict(stop_reason=42), "stop_reason"),
+    (dict(stop_reason=" Answered "), "stop_reason"),
+    (dict(stop_reason="unknown"), "stop_reason"),
+    (dict(status="failed", stop_reason="failed"), "stop_reason"),
+    (dict(status="ok", stop_reason="timeout"), "status"),
+    (dict(prediction=6.2, split="test"), "split"),
+    (dict(prediction=6.2, split=None), "split"),
+    (dict(prediction=6.2, dataset="other/release"), "dataset"),
+])
+def test_invalid_predictions_stop_loading_and_scoring(tmp_path, fields, issue):
+    target = dict(label(), id="01", split="dev")
+    row = dict(qid="01", config="A", prediction=None)
+    row.update(fields)
+    answers, preds = tmp_path / "answers.jsonl", tmp_path / "preds.jsonl"
+    answers.write_text(json.dumps(target), encoding="utf8")
+    preds.write_text(json.dumps(row), encoding="utf8")
+    with pytest.raises(ValueError, match=issue + ".*01/A"):
+        load_pairs(answers, [preds], "A")
+    with pytest.raises(ValueError, match=issue + ".*01/A"):
+        evaluate({"01": target}, {("01", "A"): row}, "A")
+
+
+def test_matching_metadata_and_legacy_timeout_both_count(tmp_path, monkeypatch):
+    dataset = load_config("configs/default.yaml")["data"]["hub"]["repo_id"]
+    monkeypatch.chdir(tmp_path)
+    gold = {k: dict(label(), split="dev") for k in ("1", "2")}
+    records = {
+        ("1", "A"): dict(prediction=6.2, dataset=dataset, split="dev"),
+        ("2", "A"): dict(prediction=None, stop_reason="timeout"),
+    }
+    stats = evaluate(gold, records, "A")["metrics"]["A"]["overall"]
+    assert stats["n"] == 2 and stats["missing_n"] == 1 and stats["micro_acc5"] == 0.5
+    gold["2"]["split"] = "test"
+    with pytest.raises(ValueError, match="mixed answer split"):
+        evaluate(gold, records, "A")
+
+
+def test_explicit_answer_dataset_takes_precedence():
+    gold = {"1": dict(label(), dataset="team/reviewed")}
+    row = dict(prediction=6.2, dataset="team/reviewed")
+    assert evaluate(gold, {("1", "A"): row}, "A")["metrics"]["A"]["overall"]["correct_n"] == 1
+    row["dataset"] = "team/draft"
+    with pytest.raises(ValueError, match="dataset"):
+        evaluate(gold, {("1", "A"): row}, "A")
+
+
+@pytest.mark.parametrize("override", [None, "draft"])
+def test_private_notebook_selects_reviewed_build_by_default(tmp_path, monkeypatch, override):
+    monkeypatch.setenv("CHARTBENCH_ROOT", str(tmp_path))
+    monkeypatch.delenv("CHARTBENCH_BUILD", raising=False)
+    if override:
+        monkeypatch.setenv("CHARTBENCH_BUILD", override)
+    build = tmp_path / (override or "v7-r3-reviewed")
+    private = build / "private"
+    private.mkdir(parents=True)
+    inventory = dict(source_revision="r", seed=42, sample_2754="illustration",
+                     state="draft" if override else "frozen")
+    (private / "inventory.json").write_text(json.dumps(inventory), encoding="utf8")
+    checked = []
+    monkeypatch.setattr("chartlens.tv1.freeze.verify", checked.append)
+    notebook = Path(__file__).parents[1] / "notebooks/tv1_evaluation.ipynb"
+    cells = json.loads(notebook.read_text(encoding="utf8"))["cells"]
+    env = {}
+    for cell in cells:
+        if cell["id"] in ("tv1-2", "tv1-8"):
+            exec("".join(cell["source"]), env)
+    assert env["out"] == build
+    assert checked == ([] if override else [build])
+    assert env["predictions"][0] == tmp_path / "runs" / build.name / "A_dev" / "predictions.jsonl"
+
+
 def test_legacy_direct_and_other_pipelines_keep_failed_predictions():
     gold = {k: label() for k in ("1", "2", "3", "4")}
     records = {}
@@ -58,7 +135,7 @@ def test_legacy_direct_and_other_pipelines_keep_failed_predictions():
         records[qid, "A"] = dict(raw_output=text, prediction=parse_number(text),
                                  num_model_calls=1, num_tool_calls=0, trace={})
         records[qid, "D"] = dict(raw_output='{"category":"2020"}', prediction="6,2 phần trăm")
-    records["4", "A"]["prediction"] = None
+    records["4", "A"].update(prediction=None, stop_reason="no_number")
     records["3", "D"]["status"] = "failed"
     result = evaluate(gold, records, "AD")
     assert result["normalized_direct_ids"] == ["1", "2", "3"]
