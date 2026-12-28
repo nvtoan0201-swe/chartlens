@@ -71,7 +71,15 @@ The client refuses to connect if the server's `model` settings differ from `conf
 
 ### 3. Put the data in place
 
-Place `questions.jsonl` and the images folder (format in `data/README.md`):
+For the [Vietnamese V7 release](https://huggingface.co/datasets/hanggio2105/chartlens-vi),
+run sections 1 and 3 of the [Colab notebook](notebooks/chartlens_colab.ipynb)
+to preview dev without a model server or Hugging Face login. For a local
+download, run `python -m chartlens.tv1.hub --split dev` from this checkout.
+Point the runner at `questions.runner.jsonl` and `images/` in the printed
+directory. See the [TV1 guide](docs/tv1.md#use-the-shared-hugging-face-dataset)
+for the Python loader and release details.
+
+For the default local paths, use the following layout.
 
 ```
 data/questions.jsonl
@@ -80,9 +88,9 @@ data/images/...
 
 Or point to them anywhere with `--set data.questions=... data.image_root=...`.
 
-For the Vietnamese dev split, extract `data/runner/dev60_runner.zip` into `data/`
-if those paths are unused. The archive contains the runner's `qid` and `split`
-fields. Keep other splits in separate directories.
+For V7 R3, explicitly set both paths to the verified Hub split. Older local
+inputs may have the same IDs but different images or questions. Use a fresh
+run directory for each release and configuration.
 
 ### 4. Run A, C and D on dev
 
@@ -250,6 +258,10 @@ model.chat([{"role": "user", "content": [
     {"type": "image", "image": image}, {"type": "text", "text": "..."}]}])
 model.num_calls, model.total_model_time_s
 ```
+
+**TV3 vision tools:** Install Tesseract with Vietnamese and English, then
+run `python -m pip install -e ".[vision]"`. See [the TV3 guide](docs/tv3.md)
+for the five tools, the single-image inspector and the B/D handoff.
 
 **Toolkit for D:** the module named by `toolkit` in the config (default `chartlens.tools`)
 must provide the four functions in `src/chartlens/toolkit.py`. On failure, raise

@@ -7,8 +7,8 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from chartlens.evaluate import records
 from chartlens.pipelines.agent import _invalid_constant
+from chartlens.tv1.evaluate import read_rows
 
 RETRYABLE = {"invalid_json", "invalid_action", "forbidden", "tool_error"}
 
@@ -34,7 +34,7 @@ def summarize(path):
     seen = set()
     stops, errors = Counter(), Counter()
     calls = replies = executions = failures = rejected = retries = retried_questions = 0
-    for row in records(path):
+    for _, row in read_rows(path):
         qid = row.get("qid")
         if row.get("config") != "C" or not isinstance(qid, str) or not qid or qid in seen:
             raise ValueError(f"Expected one C record per unique qid, got {qid!r}")
