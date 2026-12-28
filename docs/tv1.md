@@ -8,14 +8,14 @@ agent code and runner remain unchanged. See the
 
 The [public V7 R3 dataset](https://huggingface.co/datasets/hanggio2105/chartlens-vi)
 can be downloaded without an account or token. The project pins the Hub
-commit and both archive hashes in `configs/default.yaml`. Install the dev
+commit, both archive hashes and the dev label hash in `configs/default.yaml`. Install the dev
 extra from the project root with `python -m pip install -e ".[dev]"`.
 Use a checkout that contains `src/chartlens/tv1/hub.py`.
 
 In a fresh [Colab notebook](../notebooks/chartlens_colab.ipynb) session, run
 sections 1 and 3 to preview a dev image and question. The notebook clones
-`main` by default. Before PR #3 merges, select `feature/data-evaluation-hien`
-in section 1 to use the loader. The default preview needs no Drive
+`main` by default. To try the scoring helper before it reaches main, select
+`feature/data-evaluation-hien` in section 1. The default preview needs no Drive
 mount or model server. For inference, run section 2 as well. It mounts Drive
 to save predictions. Section 6 downloads test separately and stays disabled
 until the team freezes its settings.
@@ -43,7 +43,40 @@ cache under `data/tv1/`. Unchanged images are reused. Use the returned
 directory for the runner's `data.questions` and `data.image_root` overrides.
 Existing local input paths still work without contacting the Hub.
 
-### Publish a reviewed release (TV1 only)
+## Score dev predictions
+
+Use section 5.1 in Colab after saving predictions for A, D or both. No
+Hugging Face login or manual download is needed. For local scoring from
+the project root, use the flag below with the matching prediction paths.
+
+```bash
+python -m chartlens.tv1.evaluate --dev-from-hub --configs AD --predictions runs/A_dev/predictions.jsonl runs/D_dev/predictions.jsonl --out results/AD_dev.json
+```
+
+For a 12- or 30-image pilot, pass `--limit 12` or `--limit 30` and supply
+predictions for exactly that prefix. To score an existing file offline,
+use `--answers path/to/dev.answers.jsonl` instead of `--dev-from-hub`.
+
+To fetch only the labels, run `python -m chartlens.tv1.hub --dev-answers`
+or call the Python helper. It returns a verified path in the Hub cache.
+
+```python
+from chartlens.tv1.hub import fetch_dev_answers
+from chartlens.tv1.evaluate import read_rows
+
+path = fetch_dev_answers()
+by_id = dict(read_rows(path))
+print(len(by_id))  # 60
+```
+
+The [public scoring file](https://huggingface.co/datasets/hanggio2105/chartlens-vi/blob/main/dev.answers.jsonl)
+has one row per dev question in the same order. Match `id` to the prediction's
+`qid`. It includes only `id`, `split`, `answer` (decimal string), `unit`,
+`table_id` and `chart_type`. Keep it separate from prompts, tools and
+inference inputs. The private snapshot retains the review and provenance
+fields. There is no public test answer file.
+
+## Publish a reviewed release (TV1 only)
 
 Use a new repository under a Hugging Face account or organization. Sign in
 with write access and set `CHARTLENS_DATASET` to the full dataset ID
@@ -57,7 +90,10 @@ python -m chartlens.tv1.publish_hub --snapshot "$env:CHARTBENCH_ROOT\v7-r3-revie
 The publisher checks the snapshot and the two archive hashes, creates
 a private dataset by default, and uploads only a dataset card, `dev.zip`
 and `test.zip`. It downloads both packages again at the new commit for
-verification. Never upload the parent folder or any private scoring files.
+verification. To reproduce the public dev handoff on a new repository,
+add `--include-dev-answers`. This exports the six fields above and requires
+the approved `data.hub.dev.answers_sha256` and exact dev ID order. Never
+upload the parent folder or any private scoring files.
 Set `data.hub.repo_id`, `data.hub.revision` and `data.hub.public` in
 `configs/default.yaml` to match the verified release. For a private dataset,
 each reader needs their own access and login. Never share an upload token.

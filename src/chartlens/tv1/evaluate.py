@@ -181,7 +181,9 @@ def evaluate(gold, records, configs="ABCD", draws=5000, seed=42, decimal_mark=".
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--answers", type=Path, required=True)
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--answers", type=Path)
+    source.add_argument("--dev-from-hub", action="store_true", help="Score saved dev predictions with the pinned HF labels")
     p.add_argument("--predictions", type=Path, nargs="+", required=True)
     p.add_argument("--configs", default=CONFIGS)
     p.add_argument("--limit", type=int, help="First N questions in the dev handoff")
@@ -191,6 +193,9 @@ def main():
     p.add_argument("--strict-trace", action="store_true", help="Stop on any unverified call counts")
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
+    if args.dev_from_hub:
+        from .hub import fetch_dev_answers
+        args.answers = fetch_dev_answers()
     gold, records = load_pairs(args.answers, args.predictions, args.configs, args.limit)
     report = evaluate(gold, records, args.configs, args.draws, args.seed, args.decimal_mark, args.strict_trace)
     write_report(report, args.out)

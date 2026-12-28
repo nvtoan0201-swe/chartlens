@@ -95,6 +95,17 @@ python -m chartlens.run --pipeline D --split dev   # needs the toolkit module, s
 On Colab, open `notebooks/chartlens_colab.ipynb` (a CPU runtime is enough) and run the cells top to bottom.
 Results are written to Google Drive.
 
+To score saved dev predictions, use section 5.1 in Colab or run the following
+from the project root. The evaluator downloads the 60 filtered dev labels
+separately. Inference only loads images and questions.
+
+```bash
+python -m chartlens.tv1.evaluate --dev-from-hub --configs A --predictions runs/A_dev/predictions.jsonl --out results/A_dev.json
+```
+
+See [dev scoring](docs/tv1.md#score-dev-predictions) for the Python helper
+and local file option. Test answers remain private.
+
 ### 5. Test split
 
 Run the test split only after freezing the following on dev: model revision, `min_pixels`/`max_pixels`,
