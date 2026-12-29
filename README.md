@@ -141,24 +141,37 @@ Each run directory `runs/<pipeline>_<split>/` contains:
 Each line of `predictions.jsonl` looks like this:
 
 ```json
-{"qid": "2754", "config": "D", "chart_type": "vertical_grouped",
- "prediction": 35.2, "raw_output": "{\"series\": \"Malaysia\", \"category\": \"2016\"}",
- "num_model_calls": 1, "num_tool_calls": 4, "model_time_s": 0.61, "latency_s": 2.41,
- "stop_reason": "answered", "error": null, "trace": {"keywords": {}, "ocr": [], "bar": {}}}
+{"dataset": "hanggio2105/chartlens-vi", "id": "2754", "qid": "2754", "config": "D", "chart_type": null,
+ "status": "ok", "prediction": 6.2, "raw_output": "{\"series\": \"Malaysia\", \"category\": \"2016\"}",
+ "num_model_calls": 1, "num_tool_calls": 4, "model_calls": 1, "tool_calls": 4,
+ "model_time_s": 0.61, "latency_s": 2.41, "latency_ms": 2410,
+ "stop_reason": "answered", "error": null, "trace": {"events": [], "keywords": {}, "ocr": [],
+ "color": [], "bar": {}, "label": {"status": "success", "value": 6.2}, "value_source": "label"}}
 ```
+
+- `id`, `latency_ms`, `model_calls` and `tool_calls` are the V7 names for `qid`, `latency_s`,
+  `num_model_calls` and `num_tool_calls`. The runner fills them for every configuration.
+  `dataset` is `data.hub.repo_id` from the config, which the scorer checks.
+- `status` is `ok` when there is a prediction, otherwise `failed`. An `ok` answer can still be wrong.
+- `trace.events` has one entry per model or tool call, including calls that raised.
+- D reads the printed label first (`value_source: "label"`). It measures along the axis
+  (`value_source: "axis"`) only when the label is missing or ambiguous, see `measure_reason`.
 
 - `prediction` is `null` when there is no valid answer, and counts as wrong when scored.
 - `latency_s` is wall-clock time per question, including network and server queueing.
   `model_time_s` is generation time on the server only. Use it when comparing configurations.
 - Stop reasons:
-  - both: `answered`, `oom`, `error`
+  - both: `answered`, `oom`, `timeout`, `model_error`, `error` (anything outside a model or tool call)
   - A: `no_number`
-  - D: `keyword_parse_failed`, `not_found:<step>`, `not_implemented:<step>`, `tool_error:<step>`
+  - D: `keyword_json_invalid` (syntax), `keyword_schema_invalid` (fields or types), `not_found:<step>`, `not_implemented:<step>`, `tool_error:<step>`
 
 ### Resume and re-run
 
 - **Resume:** run the same command again. Questions already in `predictions.jsonl` are skipped.
   On Colab, keep `run.output_dir` on Drive.
+- **Lost server:** if the server stays unreachable after the retries, the run stops without recording
+  the current question. Redeploy, set the new `CHARTLENS_URL` and run the same command to resume.
+  Timeouts are recorded as valid failures and are not rerun.
 - **Start over:** delete the run directory, or use a new `--run-name`.
 - A run will not resume if `model` or `seed` changed since it started.
 
@@ -179,7 +192,7 @@ The script prints the `CHARTLENS_URL` and `CHARTLENS_TOKEN` exports and saves th
 Limits:
 - The server lives only as long as the Colab session.
 - Requests are handled one at a time.
-- The client retries gateway errors (502/503/504/524).
+- The client retries gateway errors (502/503/504/524/530).
 
 ## Integration
 
@@ -201,7 +214,7 @@ run `python -m pip install -e ".[vision]"`. See [the TV3 guide](docs/tv3.md)
 for the five tools, the single-image inspector and the B/D handoff.
 
 **Toolkit for D:** the module named by `toolkit` in the config (default `chartlens.tools`)
-must provide the four functions in `src/chartlens/toolkit.py`. On failure, raise
+must provide the five functions in `src/chartlens/toolkit.py`. On failure, raise
 `chartlens.toolkit.ToolNotFound`. Sample 2754 (Malaysia, 2016) should pass every step.
 
 **New configuration:** write a callable `Sample -> dict` that returns the record keys

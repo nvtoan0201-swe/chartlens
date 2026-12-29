@@ -1,4 +1,4 @@
-from chartlens.model.parsing import parse_keywords, parse_number
+from chartlens.model.parsing import KeywordError, parse_number, read_keywords
 from chartlens.model.qwen import ChatModel, QwenVL
 from chartlens.model.remote import RemoteQwenVL
 
@@ -10,4 +10,5 @@ def load_model(cfg: dict) -> ChatModel:
     return QwenVL.from_config(cfg)
 
 
-__all__ = ["ChatModel", "QwenVL", "RemoteQwenVL", "load_model", "parse_number", "parse_keywords"]
+__all__ = ["ChatModel", "QwenVL", "RemoteQwenVL", "load_model", "parse_number",
+           "read_keywords", "KeywordError"]

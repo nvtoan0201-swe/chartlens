@@ -15,33 +15,64 @@ KEYWORDS = '{"series": "Malaysia", "category": "2016"}'
 def fake_tools(**overrides):
     t = dict(
         read_text=lambda img: [{"text": "Malaysia", "box": (0, 0, 10, 5)}],
-        legend_color=lambda img, ocr, series: (255, 0, 0),
-        find_bar=lambda img, ocr, cat, color: SimpleNamespace(box=(1, 2, 3, 4), annotated=Image.new("RGB", (4, 4))),
+        get_color=lambda img, ocr, series: (255, 0, 0),
+        locate_bar=lambda img, ocr, cat, color: SimpleNamespace(box=(1, 2, 3, 4), annotated=Image.new("RGB", (4, 4))),
+        read_value_label=lambda img, ocr, bar: {"status": "success", "value": 6.2},
         measure_value=lambda img, ocr, bar: 35.2,
     )
     t.update(overrides)
     return SimpleNamespace(**t)
 
 
+def tool_names(out):
+    return [e["name"] for e in out["trace"]["events"] if e["type"] == "tool"]
+
+
 def test_direct_answer(samples):
-    assert DirectAnswer(FakeModel("35.2"))(samples[0]) == {
-        "prediction": 35.2, "raw_output": "35.2", "num_model_calls": 1, "stop_reason": "answered"}
+    assert DirectAnswer(FakeModel("6,2"))(samples[0]) == {
+        "prediction": 6.2, "raw_output": "6,2", "num_model_calls": 1, "num_tool_calls": 0,
+        "stop_reason": "answered",
+        "trace": {"events": [{"type": "model", "status": "ok", "raw_output": "6,2"}]}}
     assert DirectAnswer(FakeModel("I don't know"))(samples[0])["stop_reason"] == "no_number"
 
 
-def test_fixed_pipeline_success_saves_artifact(samples, tmp_path):
+def test_fixed_pipeline_reads_label_first_and_saves_artifact(samples, tmp_path):
     out = FixedPipeline(FakeModel(KEYWORDS), fake_tools(), tmp_path / "art")(samples[0])
-    assert out["prediction"] == 35.2
-    assert out["stop_reason"] == "answered"
+    assert (out["prediction"], out["stop_reason"]) == (6.2, "answered")
     assert (out["num_model_calls"], out["num_tool_calls"]) == (1, 4)
+    assert tool_names(out) == ["read_text", "get_color", "locate_bar", "read_value_label"]
+    assert out["trace"]["events"][3]["params"] == {"category": "2016", "color": [255, 0, 0]}
+    assert out["trace"]["value_source"] == "label" and "measure_reason" not in out["trace"]
     assert out["trace"]["color"] == [255, 0, 0]
     assert out["trace"]["ocr"] == [{"text": "Malaysia", "box": [0, 0, 10, 5]}]
     assert (tmp_path / "art" / "q0_bar.png").exists()
 
 
+def test_fixed_pipeline_accepts_printed_zero(samples):
+    tools = fake_tools(read_value_label=lambda *a: {"status": "success", "value": 0})
+    out = FixedPipeline(FakeModel(KEYWORDS), tools)(samples[0])
+    assert out["prediction"] == 0 and out["trace"]["value_source"] == "label"
+
+
+@pytest.mark.parametrize("status", ["missing", "ambiguous"])
+def test_fixed_pipeline_measures_without_a_clear_label(samples, status):
+    tools = fake_tools(read_value_label=lambda *a: {"status": status})
+    out = FixedPipeline(FakeModel(KEYWORDS), tools)(samples[0])
+    assert out["prediction"] == 35.2 and out["num_tool_calls"] == 5
+    assert out["trace"]["value_source"] == "axis"
+    assert out["trace"]["measure_reason"] == f"label_{status}"
+
+
 def test_fixed_pipeline_single_series_skips_legend(samples):
     out = FixedPipeline(FakeModel('{"series": null, "category": "B"}'), fake_tools(), None)(samples[0])
     assert out["num_tool_calls"] == 3 and out["trace"]["color"] is None
+
+
+def test_fixed_pipeline_passes_vision_settings(samples):
+    seen = {}
+    tools = fake_tools(read_text=lambda img, **kwargs: seen.update(kwargs) or [])
+    FixedPipeline(FakeModel(KEYWORDS), tools, settings={"ocr_scale": 3})(samples[0])
+    assert seen == {"settings": {"ocr_scale": 3}}
 
 
 def _not_found(*args):
@@ -52,16 +83,62 @@ def _not_implemented(*args):
     raise NotImplementedError
 
 
-@pytest.mark.parametrize("model_reply, toolkit, stop_reason", [
-    ("sorry", fake_tools(), "keyword_parse_failed"),
-    (KEYWORDS, fake_tools(find_bar=_not_found), "not_found:find_bar"),
-    (KEYWORDS, fake_tools(measure_value=lambda *a: 1 / 0), "tool_error:measure_value"),
-    (KEYWORDS, fake_tools(read_text=_not_implemented), "not_implemented:read_text"),
+MISSING = {"read_value_label": lambda *a: {"status": "missing"}}
+
+
+@pytest.mark.parametrize("model_reply, toolkit, stop_reason, tool_calls", [
+    ("sorry", fake_tools(), "keyword_json_invalid", 0),
+    ('{"series": null}', fake_tools(), "keyword_schema_invalid", 0),
+    (KEYWORDS, fake_tools(read_text=_not_implemented), "not_implemented:read_text", 1),
+    (KEYWORDS, fake_tools(locate_bar=_not_found), "not_found:locate_bar", 3),
+    (KEYWORDS, fake_tools(read_value_label=lambda *a: None), "tool_error:read_value_label", 4),
+    (KEYWORDS, fake_tools(read_value_label=lambda *a: {"status": "success", "value": float("nan")}),
+     "tool_error:read_value_label", 4),
+    (KEYWORDS, fake_tools(**MISSING, measure_value=lambda *a: 1 / 0), "tool_error:measure_value", 5),
+    (KEYWORDS, fake_tools(**MISSING, measure_value=_not_found), "not_found:measure_value", 5),
 ])
-def test_fixed_pipeline_failures(samples, model_reply, toolkit, stop_reason):
+def test_fixed_pipeline_failures(samples, model_reply, toolkit, stop_reason, tool_calls):
     out = FixedPipeline(FakeModel(model_reply), toolkit)(samples[0])
-    assert out["stop_reason"] == stop_reason
+    assert out["stop_reason"] == stop_reason and out["error"]
+    assert out["num_tool_calls"] == tool_calls  # the call that failed is counted
     assert "prediction" not in out
+
+
+class FailingModel:
+    total_model_time_s = 0.0
+
+    def __init__(self, error):
+        self.error = error
+
+    def ask(self, image, prompt):
+        raise self.error
+
+
+@pytest.mark.parametrize("error, reason", [
+    (TimeoutError("slow"), "timeout"),
+    (RuntimeError("server returned 500"), "model_error"),
+    (type("OutOfMemoryError", (RuntimeError,), {})("CUDA"), "oom"),
+])
+def test_records_have_v7_fields_and_pass_the_tv1_call_audit(samples, tmp_path, error, reason):
+    from chartlens.tv1.trace import audit_calls
+
+    runs = [
+        ("A", DirectAnswer(FakeModel("6,2")), "answered", (1, 0)),
+        ("A", DirectAnswer(FailingModel(error)), reason, (1, 0)),
+        ("D", FixedPipeline(FakeModel(KEYWORDS), fake_tools()), "answered", (1, 4)),
+        ("D", FixedPipeline(FakeModel(KEYWORDS), fake_tools(locate_bar=_not_found)), "not_found:locate_bar", (1, 3)),
+        ("D", FixedPipeline(FakeModel("sorry"), fake_tools()), "keyword_json_invalid", (1, 0)),
+        ("D", FixedPipeline(FailingModel(error), fake_tools()), reason, (1, 0)),
+    ]
+    for i, (config, pipeline, stop_reason, calls) in enumerate(runs):
+        run_pipeline(pipeline, config, samples[:1], tmp_path / str(i), dataset="demo")
+        row = next(read_jsonl(tmp_path / str(i) / "predictions.jsonl"))
+        assert (row["dataset"], row["id"], row["qid"]) == ("demo", "q0", "q0")
+        assert row["stop_reason"] == stop_reason
+        assert row["status"] == ("ok" if stop_reason == "answered" else "failed")
+        assert row["latency_ms"] == round(row["latency_s"] * 1000)
+        assert (row["model_calls"], row["tool_calls"]) == calls
+        assert audit_calls(row, config) == (*calls, None)
 
 
 def test_runner_resume_and_errors(samples, tmp_path):
