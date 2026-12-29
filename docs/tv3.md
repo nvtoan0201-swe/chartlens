@@ -61,9 +61,8 @@ else:
   lookup, `getattr(error, "boxes", [])` supplies regions for review. Record
   executed calls including failures. Invalid requests remain separate.
 
-Current D uses `legend_color` and `find_bar`, aliases for the same functions.
-It currently measures directly. TV2 owns the change to check the label first
-and record the source of the result. Without an explicit settings argument
+D follows this route and records the source of the result. `legend_color` and
+`find_bar` remain as aliases of `get_color` and `locate_bar`. Without an explicit settings argument
 the module reads `configs/default.yaml` from the repository root. Pass the
 frozen vision mapping explicitly when integrating a custom configuration.
 TV4 can expose the five functions to B and keep C limited to crop and zoom.

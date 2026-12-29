@@ -17,6 +17,7 @@ from typing import Callable
 import yaml
 
 from chartlens.io import append_jsonl, completed_ids, read_jsonl
+from chartlens.model.remote import ServerUnavailable
 from chartlens.schema import RECORD_DEFAULTS, Sample
 
 log = logging.getLogger("chartlens")
@@ -57,6 +58,7 @@ def run_pipeline(
     run_dir: str | Path,
     limit: int | None = None,
     model=None,
+    dataset: str | None = None,
 ) -> dict:
     """Run `pipeline` on each sample not yet in predictions.jsonl, appending one record each.
     If `model` is given, its generation time per question is recorded as `model_time_s`."""
@@ -72,17 +74,28 @@ def run_pipeline(
         model_time0 = model.total_model_time_s if model is not None else None
         try:
             result = pipeline(sample)
+        except ServerUnavailable as e:
+            raise SystemExit(f"Stopped at qid={sample.qid}, not recorded: {e}. "
+                             "Redeploy the server and run the same command to resume.") from e
         except Exception as e:  # keep going; one bad sample must not kill a long run
             oom = type(e).__name__ == "OutOfMemoryError"
             if oom:
                 empty_cuda_cache()
             log.exception("qid=%s failed", sample.qid)
             result = {"stop_reason": "oom" if oom else "error", "error": repr(e)}
+        latency_s = round(time.perf_counter() - start, 3)
         record = {
+            "dataset": dataset, "id": sample.qid,
             "qid": sample.qid, "config": name, "chart_type": sample.chart_type,
             **RECORD_DEFAULTS, **result,
-            "latency_s": round(time.perf_counter() - start, 3),
+            "latency_s": latency_s,
         }
+        # V7 names for the same facts, filled here so every configuration reports them alike.
+        ok = record["stop_reason"] == "answered" and record["prediction"] is not None
+        record.update(
+            status="ok" if ok else "failed", latency_ms=round(latency_s * 1000),
+            model_calls=record["num_model_calls"], tool_calls=record["num_tool_calls"],
+        )
         if model is not None:
             record["model_time_s"] = round(model.total_model_time_s - model_time0, 3)
         append_jsonl(out, record)

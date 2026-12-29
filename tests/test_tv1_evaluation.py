@@ -9,7 +9,6 @@ import sys
 import pytest
 
 from chartlens.config import load_config
-from chartlens.model.parsing import parse_number
 from chartlens.tv1.answers import parse_answer
 from chartlens.tv1.evaluate import evaluate, load_pairs, main
 from chartlens.tv1.report import write_report
@@ -132,7 +131,7 @@ def test_legacy_direct_and_other_pipelines_keep_failed_predictions():
     records = {}
     for qid, text in [("1", "Đáp án là 6,2%"), ("2", "6,2 phần trăm"),
                       ("3", "3 hoặc 6,2%"), ("4", "6,2%")]:
-        records[qid, "A"] = dict(raw_output=text, prediction=parse_number(text),
+        records[qid, "A"] = dict(raw_output=text, prediction=62.0,  # logs written before the comma fix
                                  num_model_calls=1, num_tool_calls=0, trace={})
         records[qid, "D"] = dict(raw_output='{"category":"2020"}', prediction="6,2 phần trăm")
     records["4", "A"].update(prediction=None, stop_reason="no_number")

@@ -4,11 +4,14 @@ The module must provide these functions, working on PIL RGB images in original-i
 coordinates. On failure they raise `ToolNotFound("what was missing")` (imported from
 here) instead of returning None; D records it as `not_found:<step>`.
 
-    read_text(image) -> list                              OCR boxes for legend, labels, ticks
-    legend_color(image, ocr, series: str) -> (r, g, b)    legend color of the series
-    find_bar(image, ocr, category: str, color) -> bar     color is None for single-series charts;
+    read_text(image, settings=...) -> list                OCR boxes for legend, labels, ticks
+    get_color(image, ocr, series: str) -> (r, g, b)       legend color of the series
+    locate_bar(image, ocr, category: str, color) -> bar   color is None for single-series charts;
                                                           bar may have `.annotated` (PIL image)
-    measure_value(image, ocr, bar) -> float               value at the bar end from axis ticks
+    read_value_label(image, ocr, bar) -> dict             {"status": "success", "value": 6.2},
+                                                          {"status": "missing"} or {"status": "ambiguous"}
+    measure_value(image, ocr, bar) -> float               value at the bar end from axis ticks,
+                                                          used when the label is missing or ambiguous
 
 Return values are logged in D's trace: give them a `to_dict()` or make them dataclasses.
 """
@@ -17,7 +20,7 @@ from __future__ import annotations
 
 import importlib
 
-STEPS = ("read_text", "legend_color", "find_bar", "measure_value")
+STEPS = ("read_text", "get_color", "locate_bar", "read_value_label", "measure_value")
 
 
 class ToolNotFound(Exception):

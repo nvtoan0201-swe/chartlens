@@ -12,16 +12,17 @@ from chartlens.io import read_jsonl
 
 # Keys every pipeline record must have. Pipelines return a subset; the runner fills
 # the rest and adds `qid`, `config`, `chart_type`, `latency_s` (wall clock, includes
-# network and server queueing for remote runs).
+# network and server queueing for remote runs), plus the V7 fields `dataset`, `id`,
+# `status`, `latency_ms`, `model_calls` and `tool_calls`.
 RECORD_DEFAULTS = {
     "prediction": None,      # float, or None when no valid answer (scored as wrong)
     "raw_output": None,      # last raw model text
     "num_model_calls": 0,
     "num_tool_calls": 0,
     "model_time_s": None,    # generation time only; filled by the runner when given the model
-    "stop_reason": None,     # e.g. answered, no_number, not_found:find_bar, oom, error
+    "stop_reason": None,     # e.g. answered, no_number, not_found:locate_bar, oom, error
     "error": None,
-    "trace": {},             # configuration-specific intermediate results
+    "trace": {},             # `events` (one entry per call) and intermediate results
 }
 
 

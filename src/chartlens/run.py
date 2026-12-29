@@ -37,7 +37,8 @@ def main(argv: list[str] | None = None) -> dict:
     log.info("Model ready (%s): %s", cfg.get("backend", "local"), getattr(model, "info", None) or gpu_memory())
 
     pipeline = build_pipeline(args.pipeline, model, cfg, run_dir)
-    return run_pipeline(pipeline, args.pipeline, samples, run_dir, args.limit, model=model)
+    return run_pipeline(pipeline, args.pipeline, samples, run_dir, args.limit, model=model,
+                        dataset=cfg["data"]["hub"]["repo_id"])
 
 
 if __name__ == "__main__":
