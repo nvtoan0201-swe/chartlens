@@ -162,3 +162,44 @@ def test_load_toolkit_checks_module_and_functions():
         load_toolkit("chartlens.no_such_tools")
     with pytest.raises(SystemExit, match="missing: read_text"):
         load_toolkit("chartlens.prompts")
+
+
+def _chart_tools(colors, legend=()):
+    """Real TV3 geometry on a drawn chart. Only the OCR text is supplied."""
+    from PIL import ImageDraw
+
+    from chartlens import tools
+    from chartlens.config import load_config
+    from chartlens.tools.layout import segment
+    from chartlens.tools.ocr import Observations
+
+    settings = load_config("configs/default.yaml")["vision"]
+    image = Image.new("RGB", (480, 380), "white")
+    draw = ImageDraw.Draw(image)
+    draw.line((60, 50, 60, 300, 440, 300), fill="black")
+    for x, top, color in zip((100, 133, 300, 333) if len(set(colors)) > 1 else (100, 300), (150, 100, 180, 120), colors):
+        draw.rectangle((x, top, x + 29, 299), fill=color)
+    ocr = Observations(segment(image, settings)[0], settings)
+    row = lambda role, text, box, **extra: dict(role=role, text=text, box=box, confidence=95, **extra)
+    ocr.extend([row("category", "2020", (100, 311, 130, 330)), row("category", "2021", (300, 311, 330, 330)),
+                row("candidate", "6,2", (104, 130, 126, 144)), *legend])
+    return image, SimpleNamespace(**{**vars(tools), "read_text": lambda img: ocr})
+
+
+BLUE, RED = (30, 100, 200), (210, 40, 40)
+
+
+@pytest.mark.parametrize("series", ['"Doanh thu"', "null"])
+def test_single_series_without_legend_ignores_the_series_name(samples, series):
+    image, tools = _chart_tools([BLUE, BLUE])
+    image.save(samples[0].image)
+    out = FixedPipeline(FakeModel('{"series": %s, "category": "2020"}' % series), tools)(samples[0])
+    assert out["prediction"] == 6.2 and out["trace"]["bar_colors"] == 1
+    assert tool_names(out) == ["read_text", "locate_bar", "read_value_label"]
+
+
+def test_multi_series_still_needs_the_legend(samples):
+    image, tools = _chart_tools([BLUE, RED, BLUE, RED])
+    image.save(samples[0].image)
+    out = FixedPipeline(FakeModel('{"series": "Doanh thu", "category": "2020"}'), tools)(samples[0])
+    assert out["trace"]["bar_colors"] == 2 and out["stop_reason"] == "not_found:get_color"

@@ -131,6 +131,14 @@ python -m chartlens.run --pipeline D --split test
 
 Predictions are in `runs/A_test/predictions.jsonl` and `runs/D_test/predictions.jsonl`.
 
+#### Change after the first test run
+
+The first D test run (`D_test`, commit `2d8e984`) gave no answer for 126 of 300 questions. In 100 of
+them the chart had a single series and no legend, but the model named a series and D stopped at the
+legend step. The V7 plan skips this step for single-series charts, so D now checks the bar colors.
+The fix was checked on dev and on new charts, before any test score was known. D was rerun
+on all 300 questions as `D_test_v2`. The model, prompts, OCR settings and A are unchanged.
+
 ### Useful options
 
 | option | meaning |
@@ -168,6 +176,7 @@ Each line of `predictions.jsonl` looks like this:
   `dataset` is `data.hub.repo_id` from the config, which the scorer checks.
 - `status` is `ok` when there is a prediction, otherwise `failed`. An `ok` answer can still be wrong.
 - `trace.events` has one entry per model or tool call, including calls that raised.
+- D skips the legend color step when all bars share one color (`trace.bar_colors` is 1).
 - D reads the printed label first (`value_source: "label"`). It measures along the axis
   (`value_source: "axis"`) only when the label is missing or ambiguous, see `measure_reason`.
 

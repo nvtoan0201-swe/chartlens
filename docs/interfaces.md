@@ -88,6 +88,9 @@ the value edge. For a horizontal chart use x. Preserve the sign of negative bars
 | `{"status": "ambiguous"}` | Call `measure_value`. |
 | Execution error or invalid result | Stop with a failure. Raise `ToolNotFound` for a required target that cannot be located, such as a missing axis tick. |
 
+D calls `get_color` only if the bars have more than one color. On single-series
+charts it passes `None`, even if the model names a series.
+
 Record the label status, the source of the final value and the reason for
 interpolation. Count each tool that ran and failed once. Keep rejected
 requests separate from executed calls.

@@ -2,6 +2,8 @@
 
 Qwen extracts keywords once, then the toolkit functions run in a fixed order:
 read text -> legend color -> locate bar -> read the printed label.
+The legend color step is skipped when all bars in the image share one color (single series),
+whatever series name Qwen returned: such charts may have no legend.
 The value is measured along the axis only when the label is missing or ambiguous.
 No retries and no fallback to A: a failing step ends the question with
 stop_reason `not_found:<step>`, `not_implemented:<step>` or `tool_error:<step>`.
@@ -52,8 +54,9 @@ class FixedPipeline:
             ocr = self._run(trace, "read_text", image, **self.ocr_options)
             trace["ocr"] = _jsonable(ocr)
 
+            trace["bar_colors"] = _bar_colors(ocr)
             color = None
-            if keywords["series"] is not None:  # single-series charts have no legend
+            if keywords["series"] is not None and trace["bar_colors"] != 1:
                 color = self._run(trace, "get_color", image, ocr, keywords["series"],
                                   params={"series": keywords["series"]})
             trace["color"] = _jsonable(color)
@@ -124,6 +127,18 @@ class _StepFailed(Exception):
         super().__init__(stop_reason)
         self.stop_reason = stop_reason
         self.error = error
+
+
+def _bar_colors(ocr) -> int | None:
+    """Number of distinct bar colors found by `read_text`, None if it reports no layout."""
+    layout = getattr(ocr, "layout", None)
+    if layout is None:
+        return None
+    colors = []
+    for bar in layout.bars:
+        if all(math.dist(bar.color, c) > ocr.settings["color_distance"] for c in colors):
+            colors.append(bar.color)
+    return len(colors)
 
 
 def _check_number(value) -> None:
