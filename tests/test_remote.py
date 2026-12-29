@@ -138,3 +138,19 @@ def test_lost_server_stops_the_run_and_resumes(samples, tmp_path):
     assert [r["id"] for r in read_jsonl(path)] == ["q0"]
     run_pipeline(DirectAnswer(Model("2", "3")), "A", samples, tmp_path / "run")
     assert [(r["id"], r["prediction"]) for r in read_jsonl(path)] == [("q0", 1), ("q1", 2), ("q2", 3)]
+
+
+def test_run_records_server_versions_on_every_start(monkeypatch, samples, tmp_path):
+    from chartlens import run
+    from chartlens.io import read_jsonl
+
+    monkeypatch.setattr(run, "load_model", lambda cfg: connect(monkeypatch))
+    args = ["--pipeline", "A", "--split", "dev", "--limit", "1", "--run-name", "r", "--set",
+            f"data.questions={tmp_path / 'questions.jsonl'}", f"data.image_root={tmp_path / 'img'}",
+            f"run.output_dir={tmp_path}"]
+    run.main(args)
+    run.main(args)
+    rows = list(read_jsonl(tmp_path / "r" / "server.jsonl"))
+    assert len(rows) == 2 and rows[0]["model"] == MODEL_CFG
+    assert {"python", "torch", "transformers", "git_commit"} <= set(rows[0]["environment"])
+    assert "secret" not in (tmp_path / "r" / "server.jsonl").read_text()

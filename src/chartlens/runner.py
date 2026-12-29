@@ -7,6 +7,7 @@ import json
 import logging
 import platform
 import random
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -46,7 +47,7 @@ def start_run(run_dir: str | Path, cfg: dict) -> Path:
                 )
         log.info("Resuming run in %s", run_dir)
     snapshot.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    (run_dir / "env.json").write_text(json.dumps(_environment(), indent=2), encoding="utf-8")
+    (run_dir / "env.json").write_text(json.dumps(environment(), indent=2), encoding="utf-8")
     _seed_everything(cfg.get("seed", 0))
     return run_dir
 
@@ -172,12 +173,25 @@ def empty_cuda_cache() -> None:
         pass
 
 
-def _environment() -> dict:
-    env = {"python": platform.python_version(), "platform": platform.platform()}
-    for pkg in ("chartlens", "torch", "transformers", "accelerate", "pillow", "numpy"):
+def environment() -> dict:
+    """Code and library versions of this machine. Also reported by the model server."""
+    env = {"python": platform.python_version(), "platform": platform.platform(),
+           "git_commit": _output("git", "-C", str(Path(__file__).parent), "describe", "--always", "--dirty", "--abbrev=40"),
+           "tesseract": _output("tesseract", "--version")}
+    for pkg in ("chartlens", "torch", "transformers", "accelerate", "pillow", "numpy",
+                "opencv-python-headless", "pytesseract"):
         try:
             env[pkg] = metadata.version(pkg)
         except metadata.PackageNotFoundError:
             env[pkg] = None
     env.update(gpu_memory())
     return env
+
+
+def _output(*command: str) -> str | None:
+    """First output line of a command, or None if it is missing or fails."""
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (done.stdout.splitlines() or [None])[0]

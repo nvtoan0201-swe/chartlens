@@ -13,6 +13,7 @@ import argparse
 from pathlib import Path
 
 from chartlens.config import load_config
+from chartlens.io import append_jsonl
 from chartlens.model import load_model
 from chartlens.pipelines import PIPELINES, build_pipeline
 from chartlens.runner import gpu_memory, log, run_pipeline, start_run
@@ -35,6 +36,9 @@ def main(argv: list[str] | None = None) -> dict:
 
     model = load_model(cfg)
     log.info("Model ready (%s): %s", cfg.get("backend", "local"), getattr(model, "info", None) or gpu_memory())
+
+    if getattr(model, "info", None):  # one line per start, a resumed run may use another server
+        append_jsonl(run_dir / "server.jsonl", model.info)
 
     pipeline = build_pipeline(args.pipeline, model, cfg, run_dir)
     return run_pipeline(pipeline, args.pipeline, samples, run_dir, args.limit, model=model,

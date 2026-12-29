@@ -106,6 +106,19 @@ python -m chartlens.tv1.evaluate --dev-from-hub --configs A --predictions runs/A
 See [dev scoring](docs/tv1.md#score-dev-predictions) for the Python helper
 and local file option. Test answers remain private.
 
+### Environment of the A and D runs
+
+| | Model server (Colab) | Client (OCR, runner) |
+|---|---|---|
+| Hardware | Tesla T4, 14.56 GB | CPU only |
+| Python | 3.13.18 | 3.13.14 |
+| Model | `Qwen/Qwen2.5-VL-3B-Instruct` at `66285546d2b821cf421d4f5eb2576359d3770cd3`, fp16, sdpa, no quantization | |
+| Libraries | torch 2.14.1+cu130, transformers 4.57.6, accelerate 1.16.0 | Tesseract 5.5.0 (vie+eng), pytesseract 0.3.13, opencv-python-headless 5.1.0.95 |
+| Shared | pillow 13.0.0, numpy 2.4.6 | pillow 13.0.0, numpy 2.6.0 |
+
+Decoding is greedy and the seed is 42. Each run directory records the exact versions in
+`env.json` (client) and `server.jsonl` (server).
+
 ### 5. Test split
 
 Run the test split only after freezing the following on dev: model revision, `min_pixels`/`max_pixels`,
@@ -135,7 +148,8 @@ Each run directory `runs/<pipeline>_<split>/` contains:
 |---|---|
 | `predictions.jsonl` | one record per question |
 | `summary.json` | counts, stop reasons, mean latency/model time, call totals |
-| `config.yaml`, `env.json`, `run.log` | exact config, package versions, full log |
+| `config.yaml`, `env.json`, `run.log` | exact config, code commit and package versions of the client, full log |
+| `server.jsonl` | model settings, library versions and GPU of the server, one line per start or resume |
 | `artifacts/` | D: image with the located bar marked (`<qid>_bar.png`) |
 
 Each line of `predictions.jsonl` looks like this:
