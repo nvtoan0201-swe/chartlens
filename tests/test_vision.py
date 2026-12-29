@@ -265,22 +265,27 @@ def test_period_shortcut_needs_unique_full_suffix(observations):
     assert tools.locate_bar(chart(), observations, "Lợi nhuận tháng 1", BLUE).edge == 180
 
 
-def test_pipeline_binds_settings_per_run_without_global_mutation(tmp_path, monkeypatch):
+def test_fixed_and_shared_tools_receive_the_same_vision_overrides(tmp_path, monkeypatch, samples):
     from chartlens.pipelines import build_pipeline
 
     cfg = load_config(Path(__file__).parents[1] / "configs/default.yaml", ["vision.min_chroma=99"])
     observed = []
+
     def capture(image, *, settings, to_original=None):
         observed.append((settings["min_chroma"], to_original))
+        raise ToolNotFound("stop after OCR")
 
     monkeypatch.setattr(tools, "read_text", capture)
-    fixed = build_pipeline("D", None, cfg, tmp_path)
+    model = FakeModel(json.dumps({"category": "Quý I", "series": "Miền Đông"}))
+    fixed = build_pipeline("D", model, cfg, tmp_path)
     shared = tools.with_settings(cfg["vision"])
+    assert fixed(samples[0])["stop_reason"] == "not_found:read_text"
     cfg["vision"]["min_chroma"] = 50
     next_run = tools.with_settings(cfg["vision"])
-    fixed.tools.read_text(chart())
-    shared.read_text(chart(), to_original="mapping")
-    next_run.read_text(chart())
+    with pytest.raises(ToolNotFound, match="stop after OCR"):
+        shared.read_text(chart(), to_original="mapping")
+    with pytest.raises(ToolNotFound, match="stop after OCR"):
+        next_run.read_text(chart())
     assert observed == [(99, None), (99, "mapping"), (50, None)]
     assert fixed.tools.legend_color is shared.get_color
     assert fixed.tools.find_bar is shared.locate_bar

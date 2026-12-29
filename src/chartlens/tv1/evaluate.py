@@ -10,11 +10,14 @@ from statistics import mean
 
 import numpy as np
 
+from chartlens.config import load_config
+
 from .answers import number, parse_answer
 from .report import write_report
 from .trace import audit_calls
 
 CONFIGS = "ABCD"
+INVALID_FAILURE_REASONS = {"", "answered", "ok", "success", "null", "none", "unknown", "failed"}
 
 
 def correct(pred, gold):
@@ -35,6 +38,46 @@ def read_rows(path):
             if type(key) not in (str, int) or not str(key).strip() or str(row.get("qid", key)) != str(key):
                 raise ValueError(f"{path}:{i}: invalid or conflicting ID")
             yield str(key), row
+
+
+def _validate_predictions(gold, records):
+    """Check both saved logs and records passed directly to evaluate()."""
+    split = dataset = None
+    for qid, target in gold.items():
+        if "split" in target:
+            if target["split"] not in ("dev", "test") or split not in (None, target["split"]):
+                raise ValueError(f"Invalid or mixed answer split for {qid}")
+            split = target["split"]
+        if "dataset" in target:
+            name = target["dataset"]
+            if not isinstance(name, str) or not name.strip() or dataset not in (None, name):
+                raise ValueError(f"Invalid or mixed answer dataset for {qid}")
+            dataset = name
+
+    for (qid, config), row in records.items():
+        if "prediction" not in row:
+            raise ValueError(f"Missing prediction field for {qid}/{config}")
+        if row["prediction"] is None:
+            reason = row.get("stop_reason")
+            if not isinstance(reason, str) or reason.strip().lower() in INVALID_FAILURE_REASONS:
+                raise ValueError(f"Null prediction requires a failure stop_reason for {qid}/{config}")
+            if row.get("status") == "ok":
+                raise ValueError(f"Null prediction with status ok for {qid}/{config}")
+
+        # Legacy runner logs omit both fields. Check explicit declarations before scoring.
+        if "split" in row:
+            if row["split"] not in ("dev", "test") or split not in (None, row["split"]):
+                raise ValueError(f"Unexpected prediction split for {qid}/{config}: {row['split']!r}")
+            split = row["split"]
+        if "dataset" in row:
+            if dataset is None:
+                # The public labels omit dataset metadata. Use the project's canonical Hub ID.
+                path = Path("configs/default.yaml")
+                if not path.is_file():
+                    path = Path(__file__).resolve().parents[3] / path
+                dataset = load_config(path)["data"]["hub"]["repo_id"]
+            if row["dataset"] != dataset:
+                raise ValueError(f"Expected dataset {dataset!r} for {qid}/{config}, got {row['dataset']!r}")
 
 
 def load_pairs(gold_path, paths, configs, limit=None):
@@ -67,12 +110,11 @@ def load_pairs(gold_path, paths, configs, limit=None):
                 raise ValueError(f"Unexpected prediction {qid}/{config}")
             if (qid, config) in records:
                 raise ValueError(f"Duplicate prediction {qid}/{config}")
-            if "prediction" not in row:
-                raise ValueError(f"Missing prediction field for {qid}/{config}")
             records[qid, config] = row
     missing = [(q, c) for q in gold for c in configs if (q, c) not in records]
     if missing:
         raise ValueError(f"Missing {len(missing)} prediction rows, starting with {missing[:3]}")
+    _validate_predictions(gold, records)
     return gold, records
 
 
@@ -129,6 +171,7 @@ def paired_bootstrap(rows, left, right, draws, seed):
 def evaluate(gold, records, configs="ABCD", draws=5000, seed=42, decimal_mark=".", strict_trace=False):
     if draws <= 0:
         raise ValueError("Bootstrap draws must be positive")
+    _validate_predictions(gold, records)
     by_config, report = {}, {}
     direct_normalizations = []
     issues = []
@@ -181,7 +224,9 @@ def evaluate(gold, records, configs="ABCD", draws=5000, seed=42, decimal_mark=".
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--answers", type=Path, required=True)
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--answers", type=Path)
+    source.add_argument("--dev-from-hub", action="store_true", help="Score saved dev predictions with the pinned HF labels")
     p.add_argument("--predictions", type=Path, nargs="+", required=True)
     p.add_argument("--configs", default=CONFIGS)
     p.add_argument("--limit", type=int, help="First N questions in the dev handoff")
@@ -191,6 +236,9 @@ def main():
     p.add_argument("--strict-trace", action="store_true", help="Stop on any unverified call counts")
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
+    if args.dev_from_hub:
+        from .hub import fetch_dev_answers
+        args.answers = fetch_dev_answers()
     gold, records = load_pairs(args.answers, args.predictions, args.configs, args.limit)
     report = evaluate(gold, records, args.configs, args.draws, args.seed, args.decimal_mark, args.strict_trace)
     write_report(report, args.out)

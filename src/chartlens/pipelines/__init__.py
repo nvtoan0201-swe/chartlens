@@ -17,8 +17,6 @@ def build_pipeline(name: str, model, cfg: dict, run_dir: str | Path):
     if name == "A":
         return DirectAnswer(model)
     if name == "D":
-        toolkit = load_toolkit(cfg["toolkit"])
-        if cfg.get("vision") is not None and hasattr(toolkit, "with_settings"):
-            toolkit = toolkit.with_settings(cfg["vision"])
-        return FixedPipeline(model, toolkit, artifact_dir=artifact_dir)
+        return FixedPipeline(model, load_toolkit(cfg["toolkit"]), artifact_dir=artifact_dir,
+                             settings=cfg.get("vision"))
     raise ValueError(f"Unknown pipeline {name!r}; choose from {PIPELINES}")

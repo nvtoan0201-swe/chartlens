@@ -95,6 +95,17 @@ python -m chartlens.run --pipeline D --split dev   # needs the toolkit module, s
 On Colab, open `notebooks/chartlens_colab.ipynb` (a CPU runtime is enough) and run the cells top to bottom.
 Results are written to Google Drive.
 
+To score saved dev predictions, use section 5.1 in Colab or run the following
+from the project root. The evaluator downloads the 60 filtered dev labels
+separately. Inference only loads images and questions.
+
+```bash
+python -m chartlens.tv1.evaluate --dev-from-hub --configs A --predictions runs/A_dev/predictions.jsonl --out results/A_dev.json
+```
+
+See [dev scoring](docs/tv1.md#score-dev-predictions) for the Python helper
+and local file option. Test answers remain private.
+
 ### 5. Test split
 
 Run the test split only after freezing the following on dev: model revision, `min_pixels`/`max_pixels`,
@@ -130,24 +141,37 @@ Each run directory `runs/<pipeline>_<split>/` contains:
 Each line of `predictions.jsonl` looks like this:
 
 ```json
-{"qid": "2754", "config": "D", "chart_type": "vertical_grouped",
- "prediction": 35.2, "raw_output": "{\"series\": \"Malaysia\", \"category\": \"2016\"}",
- "num_model_calls": 1, "num_tool_calls": 4, "model_time_s": 0.61, "latency_s": 2.41,
- "stop_reason": "answered", "error": null, "trace": {"keywords": {}, "ocr": [], "bar": {}}}
+{"dataset": "hanggio2105/chartlens-vi", "id": "2754", "qid": "2754", "config": "D", "chart_type": null,
+ "status": "ok", "prediction": 6.2, "raw_output": "{\"series\": \"Malaysia\", \"category\": \"2016\"}",
+ "num_model_calls": 1, "num_tool_calls": 4, "model_calls": 1, "tool_calls": 4,
+ "model_time_s": 0.61, "latency_s": 2.41, "latency_ms": 2410,
+ "stop_reason": "answered", "error": null, "trace": {"events": [], "keywords": {}, "ocr": [],
+ "color": [], "bar": {}, "label": {"status": "success", "value": 6.2}, "value_source": "label"}}
 ```
+
+- `id`, `latency_ms`, `model_calls` and `tool_calls` are the V7 names for `qid`, `latency_s`,
+  `num_model_calls` and `num_tool_calls`. The runner fills them for every configuration.
+  `dataset` is `data.hub.repo_id` from the config, which the scorer checks.
+- `status` is `ok` when there is a prediction, otherwise `failed`. An `ok` answer can still be wrong.
+- `trace.events` has one entry per model or tool call, including calls that raised.
+- D reads the printed label first (`value_source: "label"`). It measures along the axis
+  (`value_source: "axis"`) only when the label is missing or ambiguous, see `measure_reason`.
 
 - `prediction` is `null` when there is no valid answer, and counts as wrong when scored.
 - `latency_s` is wall-clock time per question, including network and server queueing.
   `model_time_s` is generation time on the server only. Use it when comparing configurations.
 - Stop reasons:
-  - both: `answered`, `oom`, `error`
+  - both: `answered`, `oom`, `timeout`, `model_error`, `error` (anything outside a model or tool call)
   - A: `no_number`
-  - D: `keyword_parse_failed`, `not_found:<step>`, `not_implemented:<step>`, `tool_error:<step>`
+  - D: `keyword_json_invalid` (syntax), `keyword_schema_invalid` (fields or types), `not_found:<step>`, `not_implemented:<step>`, `tool_error:<step>`
 
 ### Resume and re-run
 
 - **Resume:** run the same command again. Questions already in `predictions.jsonl` are skipped.
   On Colab, keep `run.output_dir` on Drive.
+- **Lost server:** if the server stays unreachable after the retries, the run stops without recording
+  the current question. Redeploy, set the new `CHARTLENS_URL` and run the same command to resume.
+  Timeouts are recorded as valid failures and are not rerun.
 - **Start over:** delete the run directory, or use a new `--run-name`.
 - A run will not resume if `model` or `seed` changed since it started.
 
@@ -168,7 +192,7 @@ The script prints the `CHARTLENS_URL` and `CHARTLENS_TOKEN` exports and saves th
 Limits:
 - The server lives only as long as the Colab session.
 - Requests are handled one at a time.
-- The client retries gateway errors (502/503/504/524).
+- The client retries gateway errors (502/503/504/524/530).
 
 ## Integration
 
@@ -188,12 +212,11 @@ model.num_calls, model.total_model_time_s
 **TV3 vision tools:** Install Tesseract with Vietnamese and English, then
 run `python -m pip install -e ".[vision]"`. See [the TV3 guide](docs/tv3.md)
 for the five tools, the single-image inspector and the B/D handoff.
-D binds the run's `vision` settings through `chartlens.tools.with_settings`.
-Use the same factory for B. The default toolkit retains the original aliases
-and accepts the existing single-image calls.
+D passes the run's `vision` settings to `read_text`. B can bind the same
+settings with `chartlens.tools.with_settings(cfg["vision"])`.
 
 **Toolkit for D:** the module named by `toolkit` in the config (default `chartlens.tools`)
-must provide the four functions in `src/chartlens/toolkit.py`. On failure, raise
+must provide the five functions in `src/chartlens/toolkit.py`. On failure, raise
 `chartlens.toolkit.ToolNotFound`. Sample 2754 (Malaysia, 2016) should pass every step.
 
 **New configuration:** write a callable `Sample -> dict` that returns the record keys

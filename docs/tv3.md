@@ -64,17 +64,15 @@ else:
   lookup, `getattr(error, "boxes", [])` supplies regions for review. Record
   executed calls including failures. Invalid requests remain separate.
 
-The pipeline registry binds the vision settings to a separate toolkit for each
-D run. TV4 should call the same factory above when constructing B. Do not
-construct an OCR object by copying a serialized trace. The factory snapshots
-the thresholds, including CLI overrides, without changing module state.
-Third-party toolkits without this optional factory keep their original API.
+D passes the run's vision settings directly to `read_text` and records
+`trace.value_source` as `label` or `axis`. B can use the factory shown above
+to snapshot the same settings, including CLI overrides, without changing
+module state. Both routes use the same five tools. Keep the live OCR object
+for subsequent calls. A serialized trace does not include the layout.
 
-Current D uses `legend_color` and `find_bar`, aliases for the same functions.
-It currently measures directly. TV2 owns the change to check the label first
-and record the source of the result. Without an explicit settings argument
-the module reads `configs/default.yaml` from the repository root. Pass the
-frozen vision mapping explicitly when integrating a custom configuration.
+`legend_color` and `find_bar` remain aliases of `get_color` and `locate_bar`.
+Without explicit settings the module reads `configs/default.yaml` from the
+repository root. Pass the frozen vision mapping for a custom configuration.
 TV4 can expose the five functions to B and keep C limited to crop and zoom.
 The inspector illustrates the fixed route, not an agent implementation.
 

@@ -8,11 +8,13 @@ DIRECT_ANSWER = (
 
 KEYWORDS = (
     "You will extract keywords from a question about a bar chart. Do not answer it.\n"
-    "Return JSON with two fields:\n"
-    '- "series": the legend entry the question refers to, or null if the chart has no legend\n'
-    '- "category": the axis label (group) the question refers to\n'
-    'Example: "What is the value of Germany in 2010?" -> '
-    '{{"series": "Germany", "category": "2010"}}\n'
+    "Look at the image to decide which name is which:\n"
+    '- "series": the name in the question that is printed in the legend, next to a color box. '
+    "Use null if the chart has no legend\n"
+    '- "category": the name in the question that is printed along the axis, '
+    "next to a bar or a group of bars\n"
+    "Either one can be a month, a year, a product or a place. Copy the names as printed in the chart.\n"
+    'Return only JSON: {{"series": ..., "category": ...}}\n'
     "Question: {question}\n"
     "JSON:"
 )
