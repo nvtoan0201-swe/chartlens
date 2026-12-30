@@ -212,6 +212,8 @@ model.num_calls, model.total_model_time_s
 **TV3 vision tools:** Install Tesseract with Vietnamese and English, then
 run `python -m pip install -e ".[vision]"`. See [the TV3 guide](docs/tv3.md)
 for the five tools, the single-image inspector and the B/D handoff.
+D passes the run's `vision` settings to `read_text`. B can bind the same
+settings with `chartlens.tools.with_settings(cfg["vision"])`.
 
 **Toolkit for D:** the module named by `toolkit` in the config (default `chartlens.tools`)
 must provide the five functions in `src/chartlens/toolkit.py`. On failure, raise

@@ -45,12 +45,14 @@ vision:
   languages: vie+eng
   ocr_scale: 2
   timeout_s: 30
-  min_chroma: 38
+  min_chroma: 50
   min_fill: 0.85
   min_component: 4
   axis_dark: 193
   text_dark: 165
   color_distance: 22
+  wrap_gap_heights: 0.65
+  wrap_alignment_heights: 0.5
   min_label_confidence: 55
   min_tick_confidence: 40
   label_gap_heights: 1.65
