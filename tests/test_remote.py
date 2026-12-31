@@ -1,7 +1,11 @@
+import io
+import urllib.error
+
 import pytest
 from PIL import Image
 
-from chartlens.model.remote import OutOfMemoryError, RemoteQwenVL, decode_image, encode_image
+from chartlens.model import remote
+from chartlens.model.remote import OutOfMemoryError, RemoteQwenVL, ServerUnavailable, decode_image, encode_image
 
 fastapi = pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
@@ -132,3 +136,56 @@ def test_agent_cli_remote_roundtrip_and_resume(tmp_path, monkeypatch):
     assert len(record["trace"]["turns"]) == 3
     with pytest.raises(SystemExit, match="agent"):
         run.main([*args[:-1], "agent.max_turns=4"])
+
+
+def _client(retries=1):
+    model = RemoteQwenVL.__new__(RemoteQwenVL)
+    model.url, model.token, model.timeout, model.retries = "http://test", "t", 1, retries
+    model.num_calls, model.total_model_time_s = 0, 0.0
+    return model
+
+
+@pytest.mark.parametrize("error, expected", [
+    (urllib.error.URLError(ConnectionRefusedError()), ServerUnavailable),
+    (ConnectionResetError(), ServerUnavailable),
+    (502, ServerUnavailable),
+    (530, ServerUnavailable),
+    (524, TimeoutError),
+    (TimeoutError(), TimeoutError),
+    (urllib.error.URLError(TimeoutError()), (TimeoutError, urllib.error.URLError)),
+    (500, RuntimeError),
+])
+def test_unreachable_server_differs_from_timeout_and_server_error(monkeypatch, error, expected):
+    def urlopen(*args, **kwargs):
+        if isinstance(error, int):
+            raise urllib.error.HTTPError("http://test", error, "x", {}, io.BytesIO(b"detail"))
+        raise error
+
+    monkeypatch.setattr(remote.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(remote.time, "sleep", lambda s: None)
+    with pytest.raises(expected) as raised:
+        _client()._request("POST", "/chat", {})
+    assert isinstance(raised.value, ServerUnavailable) == (expected is ServerUnavailable)
+
+
+def test_lost_server_stops_the_run_and_resumes(samples, tmp_path):
+    from chartlens.io import read_jsonl
+    from chartlens.pipelines import DirectAnswer
+    from chartlens.runner import run_pipeline
+
+    class Model:
+        def __init__(self, *replies):
+            self.replies = list(replies)
+
+        def ask(self, image, prompt):
+            reply = self.replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+    path = tmp_path / "run" / "predictions.jsonl"
+    with pytest.raises(SystemExit, match="q1"):
+        run_pipeline(DirectAnswer(Model("1", ServerUnavailable("gone"))), "A", samples, tmp_path / "run")
+    assert [r["id"] for r in read_jsonl(path)] == ["q0"]
+    run_pipeline(DirectAnswer(Model("2", "3")), "A", samples, tmp_path / "run")
+    assert [(r["id"], r["prediction"]) for r in read_jsonl(path)] == [("q0", 1), ("q1", 2), ("q2", 3)]

@@ -5,7 +5,7 @@ seed: 42
 
 model:
   name: Qwen/Qwen2.5-VL-3B-Instruct
-  revision: main              # pin to a commit hash once the model is frozen
+  revision: 66285546d2b821cf421d4f5eb2576359d3770cd3  # pinned commit
   dtype: float16              # T4 has no native bfloat16
   attn_implementation: sdpa   # flash-attention is not supported on T4
   device_map: auto
@@ -18,12 +18,13 @@ data:
   image_root: data/images
   hub:  # Optional TV1 inputs. Only used by chartlens.tv1.hub.
     repo_id: hanggio2105/chartlens-vi
-    revision: 5de1dccb578dc1dbc4089227b863d2358a9f94c5
+    revision: f6d79a6f63ab164f45b12ff90fe73ee1827f529b
     public: true
     cache_dir: data/tv1/hub
     dev:
       count: 60
       sha256: 0db9c215385a538dfec606f8e7d5d78df3675d131fec2d65bf26f9915dedcfa5
+      answers_sha256: 838b640701d8ddcb57ad3ce2f63ab58d1d2fe8b45a37d9a74ee60c0a44341956
     test:
       count: 300
       sha256: 1df51529e832c95995fab855da8dd01a8e5a65be5a64d9ff355e845844a846b7
@@ -50,12 +51,14 @@ vision:
   languages: vie+eng
   ocr_scale: 2
   timeout_s: 30
-  min_chroma: 38
+  min_chroma: 50
   min_fill: 0.85
   min_component: 4
   axis_dark: 193
   text_dark: 165
   color_distance: 22
+  wrap_gap_heights: 0.65
+  wrap_alignment_heights: 0.5
   min_label_confidence: 55
   min_tick_confidence: 40
   label_gap_heights: 1.65

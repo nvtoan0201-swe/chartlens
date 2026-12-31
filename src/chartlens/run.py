@@ -39,7 +39,7 @@ def _check_agent_run(path: Path, name: str, cfg: dict) -> None:
         if not owners:
             raise SystemExit(f"{path}: unknown pipeline, use a new --run-name.")
         old = load_config(snapshot)
-        keys = ("data", "toolkit", "vision") if name == "B" else ("data",)
+        keys = ("agent", "data", "toolkit", "vision") if name == "B" else ("agent", "data")
         for key in keys:
             if old.get(key) != cfg.get(key):
                 raise SystemExit(f"{path}: {key} differs, use a new --run-name.")
@@ -71,7 +71,8 @@ def main(argv: list[str] | None = None) -> dict:
     log.info("Model ready (%s): %s", cfg.get("backend", "local"), getattr(model, "info", None) or gpu_memory())
 
     pipeline = build_pipeline(args.pipeline, model, cfg, run_dir)
-    return run_pipeline(pipeline, args.pipeline, samples, run_dir, args.limit, model=model)
+    return run_pipeline(pipeline, args.pipeline, samples, run_dir, args.limit, model=model,
+                        dataset=cfg["data"]["hub"]["repo_id"])
 
 
 if __name__ == "__main__":

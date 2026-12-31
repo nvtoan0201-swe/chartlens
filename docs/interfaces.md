@@ -7,8 +7,8 @@ in this checkout from the team's targets for integration.
 | Area | Current implementation | V7 target and owners |
 | --- | --- | --- |
 | Input | [Loader](../src/chartlens/schema.py) reads `qid` and filters by `split` when requested. | TV1 supplies separate packages. TV2 coordinates mapping `id` and selecting a package with TV1. |
-| Tool calls | [D](../src/chartlens/pipelines/fixed.py) uses `legend_color`, `find_bar` and then measures the bar. | TV2 and TV3 agree on names and label results. D tries the printed value first. TV4 uses the same tools for B. |
-| Prediction records | [Runner](../src/chartlens/runner.py) writes `qid`, `latency_s` and `num_*_calls`. | TV2 and TV4 coordinate the V7 fields and time units with TV1 before evaluation. |
+| Tool calls | [D](../src/chartlens/pipelines/fixed.py) uses `get_color`, `locate_bar`, `read_value_label`, then `measure_value` if the label is missing or ambiguous. | TV4 uses the same tools for B. |
+| Prediction records | [Runner](../src/chartlens/runner.py) writes the V7 fields next to `qid`, `latency_s` and `num_*_calls`. | TV4 returns `num_*_calls` and `trace`. The runner adds the V7 names. |
 
 ## TV1 data
 
@@ -55,15 +55,15 @@ For D, request a JSON object with two fields.
 ```
 
 Use a nonempty series name or JSON `null` for no legend. A category can be a
-nonempty string or a finite number. D currently stops with `keyword_parse_failed`
-when [parsing](../src/chartlens/model/parsing.py) fails. V7 analysis needs to
-distinguish JSON syntax errors from field and type errors.
+nonempty string or a finite number. When
+[parsing](../src/chartlens/model/parsing.py) fails, D stops with
+`keyword_json_invalid` for syntax errors or `keyword_schema_invalid` for
+missing fields and wrong types.
 
 ## TV3 → B and D
 
-The following signatures and status objects are proposed for V7.
-TV2, TV3 and TV4 should agree on the shared [toolkit](../src/chartlens/toolkit.py)
-and settings before integration.
+Both B and D use the shared [toolkit](../src/chartlens/toolkit.py)
+and the same vision settings, including CLI overrides.
 Use RGB PIL images. Express boxes as `(left, top, right, bottom)` in pixels
 of the Vietnamese image, starting at the top left, with x right and y down.
 Map a transformed view back exactly once. After a crop at `(100, 50)` and
@@ -115,7 +115,7 @@ without an answer, record a null prediction and the stop reason.
   reproduces this example.
 - **Tools for TV2 and TV3.** B uses the five functions defined by
   [TV3](tv3.md) and the [model command format](../README.md#tv3-requests-in-b).
-  D still uses aliases and measures directly. TV2 owns the label-first change.
+  D uses the same functions in a fixed order and checks the printed label first.
   C rejects all five specialized tools, even when a toolkit is installed.
 - **Counts for TV1.** Count one model call per entry in `trace.turns`.
   Only a nested `tool` object with `executed: true` counts as a tool call.
@@ -146,6 +146,9 @@ The status strings shown here are proposed conventions.
 | `trace` | Configuration-specific evidence used for error analysis. |
 
 The current pipelines use [RECORD_DEFAULTS](../src/chartlens/schema.py).
-When mapping outputs for TV1, preserve `qid` as a string in `id`, convert
-`latency_s` to milliseconds exactly once and map the existing call counts.
+The runner copies `qid` to `id`, converts `latency_s` to milliseconds and
+maps the call counts, so pipelines must not set the V7 names themselves.
+Let `chartlens.model.remote.ServerUnavailable` propagate from every pipeline.
+The runner then stops without a record, and the question is run on resume.
+A and D log every call in `trace.events`, which TV1's call audit reads.
 Use TV1's evaluation metadata to group scores by chart type and table.

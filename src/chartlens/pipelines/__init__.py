@@ -23,5 +23,6 @@ def build_pipeline(name: str, model, cfg: dict, run_dir: str | Path):
     if name == "C":
         return CropZoomAgent(model, cfg["agent"], artifact_dir=artifact_dir)
     if name == "D":
-        return FixedPipeline(model, load_toolkit(cfg["toolkit"]), artifact_dir=artifact_dir)
+        return FixedPipeline(model, load_toolkit(cfg["toolkit"]), artifact_dir=artifact_dir,
+                             settings=cfg.get("vision"))
     raise ValueError(f"Unknown pipeline {name!r}; choose from {PIPELINES}")

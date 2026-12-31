@@ -7,3 +7,4 @@ data/images/
 data/*.jsonl
 !data/example_questions.jsonl
 data/tv1/
+results/

@@ -6,16 +6,20 @@ from unittest.mock import Mock
 
 import pytest
 
-from chartlens import run
+from chartlens import run, tools as tv3
 from chartlens.agent_errors import summarize
 from chartlens.config import load_config
 from chartlens.io import read_jsonl, write_jsonl
+from chartlens.model.remote import ServerUnavailable
 from chartlens.pipelines import build_pipeline
 from chartlens.runner import run_pipeline
 from chartlens.schema import Sample
+from chartlens.toolkit import ToolNotFound
 from chartlens.tools import Bar
 from chartlens.tools.ocr import Observations
+from chartlens.tv1.evaluate import evaluate
 from chartlens.tv1.trace import audit_calls
+from conftest import FakeModel
 from test_agent import ANSWER, CROP, ZOOM, ScriptedModel, images
 
 OCR = '{"action":"read_text","image_id":0}'
@@ -175,6 +179,25 @@ def test_reuse_older_view_without_double_transform(setup_b, samples, tmp_path):
     check_calls(row, 5, 4)
 
 
+def test_b_and_d_share_vision_overrides_per_run(samples, tmp_path, monkeypatch):
+    observed = []
+
+    def capture(image, *, settings, to_original=None):
+        observed.append(settings["min_chroma"])
+        raise ToolNotFound("simulated")
+
+    monkeypatch.setattr(tv3, "read_text", capture)
+    cfg = load_config("configs/default.yaml", ["vision.min_chroma=99"])
+    b = build_pipeline("B", ScriptedModel(OCR, ANSWER), cfg, tmp_path)
+    d = build_pipeline("D", FakeModel('{"series":null,"category":"2020"}'), cfg, tmp_path)
+    assert d(samples[0])["stop_reason"] == "not_found:read_text"
+    cfg["vision"]["min_chroma"] = 50
+    check_calls(b(samples[0]), 2, 1)
+    new_b = build_pipeline("B", ScriptedModel(OCR, ANSWER), cfg, tmp_path)
+    check_calls(new_b(samples[0]), 2, 1)
+    assert observed == [99, 99, 50]
+
+
 def test_real_tv3_geometry_on_synthetic_chart(tmp_path, monkeypatch):
     from test_vision import BLUE, chart, word
 
@@ -250,6 +273,22 @@ def test_keep_failed_rows_and_distinguish_input_error(setup_b, samples, tmp_path
         summarize(tmp_path / "broken.jsonl")
 
 
+@pytest.mark.parametrize("config", ["B", "C"])
+def test_server_disconnect_resumes_interrupted_question(setup_b, samples, tmp_path, config):
+    cfg, _ = setup_b
+    path = tmp_path / "predictions.jsonl"
+    model = ScriptedModel(ANSWER, CROP, ServerUnavailable("offline"))
+    agent = build_pipeline(config, model, cfg, tmp_path)
+    with pytest.raises(SystemExit, match="qid=q1"):
+        run_pipeline(agent, config, samples[:2], tmp_path)
+    assert [row["qid"] for row in read_jsonl(path)] == ["q0"]
+    resumed = build_pipeline(config, ScriptedModel(ANSWER), cfg, tmp_path)
+    run_pipeline(resumed, config, samples[:2], tmp_path)
+    first, second = read_jsonl(path)
+    assert (first["qid"], second["qid"]) == ("q0", "q1")
+    check_calls(second, 1, 0, config)
+
+
 def test_cli_same_budget_separate_runs(setup_b, samples, tmp_path, monkeypatch):
     cfg, _ = setup_b
     model = ScriptedModel(CROP, ANSWER, OCR, ANSWER)
@@ -273,11 +312,19 @@ def test_cli_same_budget_separate_runs(setup_b, samples, tmp_path, monkeypatch):
     assert before == {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in c_dir.iterdir()}
     cli("B", "B_dev")
     assert (b_dir / "config.yaml").read_bytes() == (c_dir / "config.yaml").read_bytes()
+    records = {}
     for folder, name in [(c_dir, "C"), (b_dir, "B")]:
         assert load_config(folder / "config.yaml")["agent"]["max_turns"] == 2
         row, = read_jsonl(folder / "predictions.jsonl")
-        assert row["qid"] == samples[0].qid and row["config"] == name
+        assert row["id"] == row["qid"] == samples[0].qid and row["config"] == name
+        assert row["dataset"] == cfg["data"]["hub"]["repo_id"]
+        assert (row["status"], row["model_calls"], row["tool_calls"]) == ("ok", 2, 1)
+        records[row["qid"], name] = row
         check_calls(row, 2, 1, name)
+    target = {samples[0].qid: dict(table_id="demo", chart_type="bar", answer=6.2, split="dev")}
+    report = evaluate(target, records, configs="BC", draws=5, strict_trace=True)
+    assert report["trace_issues"] == []
+    assert all(report["metrics"][name]["overall"]["verified_n"] == 1 for name in "BC")
 
 
 def test_cli_refuses_legacy_c_directory_without_marker(tmp_path, monkeypatch):

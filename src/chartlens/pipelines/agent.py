@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from chartlens import prompts
+from chartlens.model.remote import ServerUnavailable
 from chartlens.pipelines.vision import FIELDS, VisionState
 from chartlens.runner import empty_cuda_cache
 from chartlens.schema import Sample
@@ -137,6 +138,8 @@ class CropZoomAgent:
             result["num_model_calls"] += 1
             try:
                 raw = self.model.chat(messages)
+            except ServerUnavailable:
+                raise  # Let TV2 stop and resume this ID after the server is back.
             except Exception as exc:
                 reason = "model_error"
                 if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
@@ -228,6 +231,10 @@ class VisionAgent(CropZoomAgent):
 
     def __init__(self, model, limits, tools, settings, artifact_dir=None):
         super().__init__(model, limits, artifact_dir)
+        bind = getattr(tools, "with_settings", None)
+        if bind is not None:
+            tools = bind(settings)
+            settings = None  # TV3 captured the settings for this run.
         for name in FIELDS:
             if not callable(getattr(tools, name, None)):
                 raise ValueError(f"Pipeline B needs a callable {name}.")

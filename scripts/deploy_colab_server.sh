@@ -26,7 +26,7 @@ echo ">> Uploading code"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 tar czf "$TMP/chartlens.tar.gz" --exclude=__pycache__ --exclude='*.egg-info' \
-  pyproject.toml README.md configs src tests data/README.md data/example_questions.jsonl
+  pyproject.toml README.md configs notebooks src tests data/README.md data/example_questions.jsonl
 printf '%s\n' "$TOKEN" > "$TMP/chartlens.env"
 colab upload -s "$SESSION" "$TMP/chartlens.tar.gz" /content/chartlens.tar.gz
 colab upload -s "$SESSION" "$TMP/chartlens.env" /content/chartlens.env

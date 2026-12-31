@@ -21,11 +21,16 @@ from PIL import Image
 
 from chartlens.model.qwen import ChatModel, _to_pil
 
-RETRY_STATUS = {502, 503, 504, 524}  # tunnel/gateway hiccups and Cloudflare's 100 s timeout
+RETRY_STATUS = {502, 503, 504, 524, 530}  # tunnel/gateway hiccups and Cloudflare's 100 s timeout (524)
 
 
 class OutOfMemoryError(RuntimeError):
     """Server ran out of GPU memory; the runner records these as stop_reason "oom"."""
+
+
+class ServerUnavailable(ConnectionError):
+    """The server cannot be reached after all retries. The runner stops instead of
+    recording a failure, so the remaining questions are run after a redeploy."""
 
 
 class RemoteQwenVL(ChatModel):
@@ -78,10 +83,17 @@ class RemoteQwenVL(ChatModel):
                 if e.code == 507:
                     raise OutOfMemoryError(detail) from e
                 if e.code not in RETRY_STATUS or attempt == self.retries:
-                    raise RuntimeError(f"server returned {e.code}: {detail}") from e
-            except (urllib.error.URLError, TimeoutError, ConnectionError):
+                    message = f"server returned {e.code}: {detail}"
+                    if e.code == 524:
+                        raise TimeoutError(message) from e
+                    if e.code in RETRY_STATUS:
+                        raise ServerUnavailable(message) from e
+                    raise RuntimeError(message) from e
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 if attempt == self.retries:
-                    raise
+                    if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
+                        raise
+                    raise ServerUnavailable(f"cannot reach {self.url}: {e}") from e
             time.sleep(5 * 2 ** attempt)
         raise AssertionError("unreachable")
 

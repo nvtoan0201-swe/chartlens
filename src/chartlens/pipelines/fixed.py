@@ -1,7 +1,8 @@
 """Configuration D: fixed pipeline.
 
 Qwen extracts keywords once, then the toolkit functions run in a fixed order:
-read text -> legend color -> find bar -> measure value along the axis.
+read text -> legend color -> locate bar -> read the printed label.
+The value is measured along the axis only when the label is missing or ambiguous.
 No retries and no fallback to A: a failing step ends the question with
 stop_reason `not_found:<step>`, `not_implemented:<step>` or `tool_error:<step>`.
 """
@@ -9,12 +10,14 @@ stop_reason `not_found:<step>`, `not_implemented:<step>` or `tool_error:<step>`.
 from __future__ import annotations
 
 import dataclasses
+import math
 from pathlib import Path
 
 from PIL import Image
 
 from chartlens import prompts
-from chartlens.model.parsing import parse_keywords
+from chartlens.model.parsing import KeywordError, read_keywords
+from chartlens.pipelines.calls import ask_model, count_calls
 from chartlens.schema import Sample
 from chartlens.toolkit import ToolNotFound
 
@@ -22,52 +25,75 @@ from chartlens.toolkit import ToolNotFound
 class FixedPipeline:
     name = "D"
 
-    def __init__(self, model, toolkit, artifact_dir: str | Path | None = None):
-        """`toolkit`: module or object with the functions listed in chartlens.toolkit."""
+    def __init__(self, model, toolkit, artifact_dir: str | Path | None = None, settings: dict | None = None):
+        """`toolkit`: module or object with the functions listed in chartlens.toolkit.
+        `settings`: the `vision` section of the run config, passed to `read_text`."""
         self.model = model
         self.tools = toolkit
         self.artifact_dir = Path(artifact_dir) if artifact_dir else None
+        self.ocr_options = {} if settings is None else {"settings": settings}
 
     def __call__(self, sample: Sample) -> dict:
         image = sample.load_image()
-        raw = self.model.ask(image, prompts.KEYWORDS.format(question=sample.question))
-        keywords = parse_keywords(raw)
-        trace = {"keywords": keywords}
-        result = {"raw_output": raw, "num_model_calls": 1, "trace": trace}
-        if keywords is None:
-            return {**result, "stop_reason": "keyword_parse_failed"}
+        events = []
+        trace = {"events": events, "keywords": None}
+        raw, failure = ask_model(self.model, image, prompts.KEYWORDS.format(question=sample.question), events)
+        if failure is None:
+            try:
+                trace["keywords"] = read_keywords(raw)
+            except KeywordError as e:
+                failure = {"stop_reason": e.reason, "error": str(e)}
+        outcome = failure or self._read_value(image, sample.qid, trace)
+        return {"raw_output": raw, "trace": trace, **count_calls(events), **outcome}
 
-        calls = 0
-        step = "read_text"
+    def _read_value(self, image, qid: str, trace: dict) -> dict:
+        keywords = trace["keywords"]
         try:
-            ocr = self.tools.read_text(image)
-            calls += 1
+            ocr = self._run(trace, "read_text", image, **self.ocr_options)
             trace["ocr"] = _jsonable(ocr)
 
-            step = "legend_color"
             color = None
             if keywords["series"] is not None:  # single-series charts have no legend
-                color = self.tools.legend_color(image, ocr, keywords["series"])
-                calls += 1
-            trace["color"] = list(color) if color else None
+                color = self._run(trace, "get_color", image, ocr, keywords["series"],
+                                  params={"series": keywords["series"]})
+            trace["color"] = _jsonable(color)
 
-            step = "find_bar"
-            bar = self.tools.find_bar(image, ocr, keywords["category"], color)
-            calls += 1
+            bar = self._run(trace, "locate_bar", image, ocr, keywords["category"], color,
+                            params={"category": keywords["category"], "color": trace["color"]})
             trace["bar"] = _jsonable(bar)
-            trace["bar_image"] = self._save(getattr(bar, "annotated", None), sample.qid)
+            trace["bar_image"] = self._save(getattr(bar, "annotated", None), qid)
 
-            step = "measure_value"
-            value = float(self.tools.measure_value(image, ocr, bar))
-            calls += 1
-        except ToolNotFound as e:
-            return {**result, "num_tool_calls": calls, "stop_reason": f"not_found:{step}", "error": str(e)}
-        except NotImplementedError as e:
-            return {**result, "num_tool_calls": calls, "stop_reason": f"not_implemented:{step}", "error": str(e)}
+            label = self._run(trace, "read_value_label", image, ocr, bar, check=_check_label)
+            trace["label"] = _jsonable(label)
+            if label["status"] == "success":
+                trace["value_source"] = "label"
+                value = label["value"]
+            else:
+                trace["value_source"] = "axis"
+                trace["measure_reason"] = f"label_{label['status']}"
+                value = self._run(trace, "measure_value", image, ocr, bar, check=_check_number)
+        except _StepFailed as e:
+            return {"stop_reason": e.stop_reason, "error": e.error}
+        return {"prediction": float(value), "stop_reason": "answered"}
+
+    def _run(self, trace: dict, step: str, *args, params=None, check=None, **kwargs):
+        """Run one tool and log it with `params`. `check` raises ValueError on an invalid result."""
+        event = {"type": "tool", "name": step, "executed": True, "params": params or {}}
+        trace["events"].append(event)
+        try:
+            result = getattr(self.tools, step)(*args, **kwargs)
+            if check:
+                check(result)
         except Exception as e:
-            return {**result, "num_tool_calls": calls, "stop_reason": f"tool_error:{step}", "error": repr(e)}
-
-        return {**result, "prediction": value, "num_tool_calls": calls, "stop_reason": "answered"}
+            kind = ("not_found" if isinstance(e, ToolNotFound) else
+                    "not_implemented" if isinstance(e, NotImplementedError) else "tool_error")
+            error = str(e) if kind == "not_found" else repr(e)
+            event.update(status=kind, error=error)
+            if getattr(e, "boxes", None):
+                event["boxes"] = _jsonable(e.boxes)  # candidate regions for error analysis
+            raise _StepFailed(f"{kind}:{step}", error) from e
+        event["status"] = "ok"
+        return result
 
     def _save(self, image, qid: str) -> str | None:
         if image is None or self.artifact_dir is None:
@@ -91,3 +117,23 @@ def _jsonable(x):
     if x is None or isinstance(x, (str, int, float, bool)):
         return x
     return str(x)
+
+
+class _StepFailed(Exception):
+    def __init__(self, stop_reason: str, error: str):
+        super().__init__(stop_reason)
+        self.stop_reason = stop_reason
+        self.error = error
+
+
+def _check_number(value) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"expected a finite number, got {value!r}")
+
+
+def _check_label(label) -> None:
+    status = label.get("status") if isinstance(label, dict) else None
+    if status not in ("success", "missing", "ambiguous"):
+        raise ValueError(f"unexpected label result {label!r}")
+    if status == "success":
+        _check_number(label.get("value"))

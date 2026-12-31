@@ -90,6 +90,53 @@ def _recognize(gray, regions, cfg, numeric):
         yield row
 
 
+def _join_categories(rows):
+    """Join adjacent lines of a single tick, keeping the original OCR evidence."""
+    layout, cfg = rows.layout, rows.settings
+    axis = int(not layout.vertical)
+    spans = [(g[0].box[axis], g[-1].box[axis + 2]) for g in layout.groups()]
+
+    def group(box):
+        center = (box[axis] + box[axis + 2]) / 2
+        return next((i for i, (start, end) in enumerate(spans) if start <= center <= end), None)
+
+    # Vertical charts center lines below the same group. Horizontal charts
+    # right-align them to the left of the same group. Do not absorb axis titles.
+    ordered = sorted(rows, key=lambda row: row["box"][1])
+    removed = set()
+    for i, first in enumerate(ordered):
+        if i in removed or first["role"] != "category":
+            continue
+        l, t, r, b = first["box"]
+        index = group(first["box"])
+        if index is None:
+            continue
+        matches = []
+        for j in range(i + 1, len(ordered)):
+            second = ordered[j]
+            if j in removed or second["role"] != ("other" if layout.vertical else "category"):
+                continue
+            x, y, right, bottom = second["box"]
+            height = min(b - t, bottom - y)
+            if not 0 <= y - b <= cfg["wrap_gap_heights"] * height:
+                continue
+            offset = (l + r - x - right) / 2 if layout.vertical else r - right
+            if abs(offset) <= cfg["wrap_alignment_heights"] * height and group(second["box"]) == index:
+                matches.append(j)
+        if len(matches) != 1:
+            continue
+        j = matches[0]
+        second = ordered[j]
+        x, _, right, bottom = second["box"]
+        first["lines"] = [dict(first), dict(second)]
+        first["text"] += " " + second["text"]
+        first["box"] = (min(l, x), t, max(r, right), bottom)
+        first["confidence"] = min(first["confidence"], second["confidence"])
+        removed.add(j)
+    if removed:
+        rows[:] = [row for i, row in enumerate(ordered) if i not in removed]
+
+
 def _to_original(rows, transform):
     """Apply TV4's view transform once, including all cached geometry."""
     def box(bounds):
@@ -101,6 +148,8 @@ def _to_original(rows, transform):
 
     for row in rows:
         row["box"] = box(row["box"])
+        for line in row.get("lines", ()):
+            line["box"] = box(line["box"])
         if "swatch" in row:
             row["swatch"] = box(row["swatch"])
     old = rows.layout
@@ -123,6 +172,7 @@ def read_text(image, *, settings=None, to_original=None):
         rows.extend(_recognize(gray, group, settings, numeric))
     if not rows:
         raise ToolNotFound("ocr: no readable text")
+    _join_categories(rows)
     if to_original is not None:
         _to_original(rows, to_original)
     return rows

@@ -21,7 +21,7 @@ def _number(value):
 class VisionState:
     def __init__(self, tools, settings):
         self.tools = tools
-        self.settings = settings
+        self.ocr_options = {} if settings is None else {"settings": settings}
         self.ocr = self.color = self.bar = self.label_status = None
 
     def validate(self, command):
@@ -52,9 +52,9 @@ class VisionState:
             self.ocr = self.color = self.bar = self.label_status = None
             view = views[command["image_id"]]
             if command["image_id"] == 0:
-                self.ocr = self.tools.read_text(image, settings=self.settings)
+                self.ocr = self.tools.read_text(image, **self.ocr_options)
             else:
-                self.ocr = self.tools.read_text(view.image, settings=self.settings, to_original=view.to_original)
+                self.ocr = self.tools.read_text(view.image, to_original=view.to_original, **self.ocr_options)
             return list(self.ocr)
         if action == "get_color":
             self.color = self.bar = self.label_status = None

@@ -10,7 +10,8 @@ served from one shared Colab T4:
 - **C, crop and zoom agent.** Qwen answers immediately or requests one image operation per turn.
   The agent validates the request and returns the actual image to Qwen. No OCR or D toolkit is needed.
 - **D, fixed pipeline.** Qwen extracts keywords (series, category), then toolkit functions run in a fixed
-  order: read text → legend color → find bar → measure value along the axis.
+  order: read text → legend color if needed → locate the bar → read its printed label.
+  D measures along the axis only for a missing or ambiguous label.
 
 The model runs only on the shared server (Colab T4, about 7 GB in fp16). Every run calls it
 over HTTP, so the client needs no GPU.
@@ -101,18 +102,23 @@ apply to A and D. Select a different run name for each configuration.
 For A and D on Colab, open `notebooks/chartlens_colab.ipynb` (a CPU runtime is enough) and run the cells top to bottom.
 Results are written to Google Drive.
 
-### 5. Test split
-
-Run the test split only after freezing the following on dev: model revision, `min_pixels`/`max_pixels`,
-decoding, prompts, agent limits and the scoring rule.
+To score saved dev predictions, use section 5.1 in Colab or run the following
+from the project root. The evaluator downloads the 60 filtered dev labels
+separately. Inference only loads images and questions.
 
 ```bash
-python -m chartlens.run --pipeline A --split test
-python -m chartlens.run --pipeline C --split test
-python -m chartlens.run --pipeline D --split test
+python -m chartlens.tv1.evaluate --dev-from-hub --configs A --predictions runs/A_dev/predictions.jsonl --out results/A_dev.json
 ```
 
-Predictions are in `runs/<pipeline>_test/predictions.jsonl`.
+See [dev scoring](docs/tv1.md#score-dev-predictions) for the Python helper
+and local file option. Test answers remain private.
+
+### 5. Test split
+
+Freeze the model revision, `min_pixels`/`max_pixels`, decoding, prompts, agent limits
+and scoring rule on dev first. For the official run, use `--split test` with both
+input overrides pointing to the verified R3 test directory. Keep a separate
+run name for each pipeline. See [TV1](docs/tv1.md) for the handoff.
 
 ### Useful options
 
@@ -136,18 +142,31 @@ repository root, smoke-test one R3 dev question in each configuration.
 
 ```powershell
 $py = '.\.venv\Scripts\python.exe'
+if (Test-Path "$env:ProgramFiles\Tesseract-OCR\tesseract.exe") {
+    $env:Path = "$env:ProgramFiles\Tesseract-OCR;$env:Path"
+}
+if ((Test-Path '.\.venv\tessdata\vie.traineddata') -and (Test-Path '.\.venv\tessdata\eng.traineddata')) {
+    $env:TESSDATA_PREFIX = (Resolve-Path '.\.venv\tessdata').Path
+}
+$langs = & tesseract --list-langs
+if ($langs -notcontains 'vie' -or $langs -notcontains 'eng') { throw 'Install vie and eng for Tesseract' }
 $dev = & $py -m chartlens.tv1.hub --split dev
 if ($LASTEXITCODE -ne 0) { throw 'R3 verification failed' }
 $inputs = @("data.questions=$dev/questions.runner.jsonl", "data.image_root=$dev/images")
 & $py -m chartlens.smoke
 if ($LASTEXITCODE -ne 0) { throw 'Server check failed' }
 & $py -m chartlens.run --pipeline C --split dev --limit 1 --run-name C_R3_dev_probe_01 --set @inputs
+if ($LASTEXITCODE -ne 0) { throw 'C probe interrupted' }
 & $py -m chartlens.run --pipeline B --split dev --limit 1 --run-name B_R3_dev_probe_01 --set @inputs
+if ($LASTEXITCODE -ne 0) { throw 'B probe interrupted' }
 ```
 
-Repeating a command with `--limit 1` and the same name processes the next
-unfinished question. Use the same frozen IDs for comparisons. A prefix
-of the file is not guaranteed to be balanced across chart types.
+The [TV1 dev stages](docs/tv1.md) use balanced prefixes of 12, 30 and 60 questions.
+Start each stage with fresh run names, such as `C_R3_dev12_01` and `B_R3_dev12_01`.
+Use `--limit 12` or `--limit 30` for the pilots and omit the limit for all 60.
+On resume, the limit counts only new questions. If the server disconnects,
+the runner leaves the interrupted ID pending. For a pilot, subtract the number
+of saved rows from the stage size before resuming each pipeline.
 
 Each question starts with image 0 and a fresh conversation. Example sequence of model replies,
 one JSON object per turn:
@@ -230,25 +249,38 @@ Each run directory `runs/<pipeline>_<split>/` contains:
 Each line of `predictions.jsonl` looks like this:
 
 ```json
-{"qid": "2754", "config": "D", "chart_type": "vertical_grouped",
- "prediction": 35.2, "raw_output": "{\"series\": \"Malaysia\", \"category\": \"2016\"}",
- "num_model_calls": 1, "num_tool_calls": 4, "model_time_s": 0.61, "latency_s": 2.41,
- "stop_reason": "answered", "error": null, "trace": {"keywords": {}, "ocr": [], "bar": {}}}
+{"dataset": "hanggio2105/chartlens-vi", "id": "2754", "qid": "2754", "config": "D", "chart_type": null,
+ "status": "ok", "prediction": 6.2, "raw_output": "{\"series\": \"Malaysia\", \"category\": \"2016\"}",
+ "num_model_calls": 1, "num_tool_calls": 4, "model_calls": 1, "tool_calls": 4,
+ "model_time_s": 0.61, "latency_s": 2.41, "latency_ms": 2410,
+ "stop_reason": "answered", "error": null, "trace": {"events": [], "keywords": {}, "ocr": [],
+ "color": [], "bar": {}, "label": {"status": "success", "value": 6.2}, "value_source": "label"}}
 ```
+
+- `id`, `latency_ms`, `model_calls` and `tool_calls` are the V7 names for `qid`, `latency_s`,
+  `num_model_calls` and `num_tool_calls`. The runner fills them for every configuration.
+  `dataset` is `data.hub.repo_id` from the config, which the scorer checks.
+- `status` is `ok` when there is a prediction, otherwise `failed`. An `ok` answer can still be wrong.
+- A/D use `trace.events` for individual calls. B/C use `trace.turns` with nested tool requests.
+- D reads the printed label first (`value_source: "label"`). It measures along the axis
+  (`value_source: "axis"`) only when the label is missing or ambiguous, see `measure_reason`.
 
 - `prediction` is `null` when there is no valid answer, and counts as wrong when scored.
 - `latency_s` is wall-clock time per question, including network and server queueing.
   `model_time_s` is generation time on the server only. Use it when comparing configurations.
 - Stop reasons:
-  - all: `answered`, `oom`, `error`
+  - all: `answered`, `oom`, `timeout`, `model_error`, `error`
   - A: `no_number`
-  - B/C: `max_turns`, `timeout`, `model_error`, `input_error`
-  - D: `keyword_parse_failed`, `not_found:<step>`, `not_implemented:<step>`, `tool_error:<step>`
+  - B/C: `max_turns`, `input_error`
+  - D: `keyword_json_invalid` (syntax), `keyword_schema_invalid` (fields or types), `not_found:<step>`, `not_implemented:<step>`, `tool_error:<step>`
 
 ### Resume and re-run
 
 - **Resume:** run the same command again. Questions already in `predictions.jsonl` are skipped.
   On Colab, keep `run.output_dir` on Drive.
+- **Lost server:** if the server stays unreachable after the retries, the run stops without recording
+  the current question. Redeploy, set the new `CHARTLENS_URL` and run the same command to resume.
+  Timeouts are recorded as valid failures and are not rerun.
 - **Start over:** use a new `--run-name`.
 - A run will not resume if `model` or `seed` changed. B/C also check `agent` and `data`.
   B checks `toolkit` and `vision`. Before calling the shared runner, the B/C CLI
@@ -272,7 +304,7 @@ The script prints the `CHARTLENS_URL` and `CHARTLENS_TOKEN` exports and saves th
 Limits:
 - The server lives only as long as the Colab session.
 - Requests are handled one at a time.
-- The client retries gateway errors (502/503/504/524).
+- The client retries gateway errors (502/503/504/524/530).
 
 ## Integration
 
@@ -292,9 +324,11 @@ model.num_calls, model.total_model_time_s
 **TV3 vision tools:** Install Tesseract with Vietnamese and English, then
 run `python -m pip install -e ".[vision]"`. See [the TV3 guide](docs/tv3.md)
 for the five tools, the single-image inspector and the B/D handoff.
+D passes the run's `vision` settings to `read_text`. B binds the same
+settings with `chartlens.tools.with_settings(cfg["vision"])`.
 
 **Toolkit for D:** the module named by `toolkit` in the config (default `chartlens.tools`)
-must provide the four functions in `src/chartlens/toolkit.py`. On failure, raise
+must provide the five functions in `src/chartlens/toolkit.py`. On failure, raise
 `chartlens.toolkit.ToolNotFound`. Sample 2754 (Malaysia, 2016) should pass every step.
 
 **New configuration:** write a callable `Sample -> dict` that returns the record keys
