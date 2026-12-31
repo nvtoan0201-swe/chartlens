@@ -268,7 +268,9 @@ def test_category_from_question(samples, question, category, used, stop_reason):
     ("Số hội viên vào THÁNG  1 là bao nhiêu?", "Tháng 1"),
     ("Số hội viên vào tháng 12 là bao nhiêu?", "Tháng 12"),
     ("Điểm theo thang 1 là bao nhiêu?", None),  # a scale, not a month
+    ("Thị phần của LG là bao nhiêu?", "LG"),
+    ("Tuổi thọ của Italy là bao nhiêu năm?", None),  # "là" and "Là" are misread labels
 ])
 def test_label_in_question_matches_whole_names_with_marks(question, label):
-    ocr = [{"role": "category", "text": text} for text in ("Tháng 1", "Tháng 12", "la")]
+    ocr = [{"role": "category", "text": text} for text in ("Tháng 1", "Tháng 12", "LG", "là", "Là")]
     assert _label_in_question(question, "Tháng", ocr) == label

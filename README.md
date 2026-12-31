@@ -156,6 +156,8 @@ The model, prompts, tools and settings are unchanged.
 `D_swap_test` gave no answer for 27 of 300 test questions. In 10 of them Qwen returned the axis title as
 `category`, for example "Năm" for "... vào năm 2016 ...". If the category is not an axis label, D now uses the axis
 label named in the question. It must be the only one named, as a whole name with the same Vietnamese marks.
+A label without a digit must also be capitalized in both places, because OCR can misread a label as a common
+word such as "là".
 Otherwise the question fails as before. The rule adds no model call.
 This error was also noticed on test answers without their scores, and no dev question has it. Dev only shows
 that the rule breaks nothing, so report test runs before and after this change.

@@ -172,10 +172,18 @@ def _label_in_question(question: str, category: str, ocr) -> str | None:
         return None
     # Marks are kept here: "thang 10" (a scale) is not "tháng 10". A label must be a whole name,
     # so "Tháng 1" is not in "tháng 12" and "2022" is not in "2022-01-04".
-    question = _spaced(question)
-    named = [text for text in axis if _spaced(text) and re.search(
-        rf"(?<!\w)(?<!\w[-./,]){re.escape(_spaced(text))}(?!\w|[-./,]\w)", question)]
+    named = [text for text in axis if _named(_spaced(text), _spaced(question))]
     return named[0] if len(named) == 1 else None
+
+
+def _named(label: str, question: str) -> bool:
+    # Without a digit only a capitalized name counts, in the same case: OCR can misread
+    # a label as a common word such as "là", which is in every question.
+    if any(c.isdigit() for c in label):
+        label, question = label.casefold(), question.casefold()
+    elif not label[:1].isupper():
+        return False
+    return re.search(rf"(?<!\w)(?<!\w[-./,]){re.escape(label)}(?!\w|[-./,]\w)", question) is not None
 
 
 def _texts(ocr, role: str) -> list[str]:
@@ -188,7 +196,7 @@ def _on_axis(category: str, axis: list[str]) -> bool:
 
 
 def _spaced(text) -> str:
-    return " ".join(unicodedata.normalize("NFC", str(text)).casefold().split())
+    return " ".join(unicodedata.normalize("NFC", str(text)).split())
 
 
 def _plain(text) -> str:
