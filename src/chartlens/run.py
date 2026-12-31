@@ -1,6 +1,7 @@
 """Run one configuration on a split.
 
     python -m chartlens.run --pipeline A --split dev
+    python -m chartlens.run --pipeline B --split dev --limit 1
     python -m chartlens.run --pipeline C --split dev --limit 1
     python -m chartlens.run --pipeline D --split test --set data.questions=/path/q.jsonl
 
@@ -16,8 +17,32 @@ from pathlib import Path
 from chartlens.config import load_config
 from chartlens.model import load_model
 from chartlens.pipelines import PIPELINES, build_pipeline
-from chartlens.runner import gpu_memory, log, run_pipeline, start_run
+from chartlens.runner import PREDICTIONS, gpu_memory, log, run_pipeline, start_run
 from chartlens.schema import load_samples
+
+
+def _check_agent_run(path: Path, name: str, cfg: dict) -> None:
+    """Check ownership before start_run creates logs or rewrites snapshots."""
+    from chartlens.tv1.evaluate import read_rows
+
+    marker = path / "agent_pipeline.txt"
+    predictions = path / PREDICTIONS
+    owners = set()
+    if marker.exists():
+        owners.add(marker.read_text(encoding="utf-8").strip())
+    if predictions.exists():
+        owners.update(row.get("config") for _, row in read_rows(predictions))
+    if owners and owners != {name}:
+        raise SystemExit(f"{path}: different pipeline, use a new --run-name for {name}.")
+    snapshot = path / "config.yaml"
+    if snapshot.exists():
+        if not owners:
+            raise SystemExit(f"{path}: unknown pipeline, use a new --run-name.")
+        old = load_config(snapshot)
+        keys = ("data", "toolkit", "vision") if name == "B" else ("data",)
+        for key in keys:
+            if old.get(key) != cfg.get(key):
+                raise SystemExit(f"{path}: {key} differs, use a new --run-name.")
 
 
 def main(argv: list[str] | None = None) -> dict:
@@ -31,9 +56,15 @@ def main(argv: list[str] | None = None) -> dict:
     args = p.parse_args(argv)
 
     cfg = load_config(args.config, args.set)
-    if args.pipeline != "C":
+    path = Path(cfg["run"]["output_dir"]) / (args.run_name or f"{args.pipeline}_{args.split}")
+    is_agent = args.pipeline in ("B", "C")
+    if is_agent:
+        _check_agent_run(path, args.pipeline, cfg)
+    else:
         cfg.pop("agent", None)  # Agent limits should not invalidate A/D checkpoints.
-    run_dir = start_run(Path(cfg["run"]["output_dir"]) / (args.run_name or f"{args.pipeline}_{args.split}"), cfg)
+    run_dir = start_run(path, cfg)
+    if is_agent:
+        (run_dir / "agent_pipeline.txt").write_text(args.pipeline, encoding="utf-8")
     samples = load_samples(cfg["data"]["questions"], cfg["data"]["image_root"], args.split)
 
     model = load_model(cfg)

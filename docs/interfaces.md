@@ -113,16 +113,23 @@ without an answer, record a null prediction and the stop reason.
   and a 2x zoom, crop again at (30, 10). The new origin is (115, 55) and
   (10, 10) maps to (120, 60). The offline test `test_mapping_to_original`
   reproduces this example.
-- **Tools for TV2 and TV3.** The current toolkit calls `legend_color` and
-  `find_bar`. Agree on the proposed `get_color`, `locate_bar` and label
-  results above before changing those interfaces. C rejects all five
-  specialized tools, even when a toolkit is installed.
+- **Tools for TV2 and TV3.** B uses the five functions defined by
+  [TV3](tv3.md) and the [model command format](../README.md#tv3-requests-in-b).
+  D still uses aliases and measures directly. TV2 owns the label-first change.
+  C rejects all five specialized tools, even when a toolkit is installed.
 - **Counts for TV1.** Count one model call per entry in `trace.turns`.
   Only a nested `tool` object with `executed: true` counts as a tool call.
   For example, a crop, a rejected OCR request, a zoom and an answer give
   four model calls and two tool calls. A timeout before a model reply
   still has a turn if the request started. Check failed executions separately
-  from rejected requests with [the error summary](../README.md#check-agent-c-errors-offline).
+  from rejected requests with [the error summary](../README.md#check-agent-errors-offline).
+- **Pre-model input failure.** If a sample image cannot be loaded, B/C record
+  `input_error`, the error, `trace.stage = "load_image"`, no turns and zero calls.
+  Keep the row. TV1 currently flags all empty traces, including this case.
+  Coordinate strict scoring with TV1. Never add a fictitious model turn.
+- **Resume for TV2.** Only the B/C CLI checks run ownership before `start_run`.
+  The shared runner signature and predictions schema are unchanged. Direct
+  callers of the runner must still use distinct run directories.
 
 ## Pipelines → TV1
 

@@ -1,4 +1,4 @@
-"""Configuration C: a bounded, multi-turn chart agent with crop and zoom only."""
+"""A single bounded agent loop for crop/zoom (C) and additional TV3 tools (B)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from chartlens import prompts
+from chartlens.pipelines.vision import FIELDS, VisionState
 from chartlens.runner import empty_cuda_cache
 from chartlens.schema import Sample
 from chartlens.views import View
@@ -27,7 +28,7 @@ def _invalid_constant(token):
     raise ValueError(f"{token} is not a JSON number")
 
 
-def _validate(command, views: list[View], limits: dict) -> None:
+def _validate(command, views: list[View], limits: dict, vision: VisionState | None = None) -> None:
     if not isinstance(command, dict) or not isinstance(command.get("action"), str):
         raise ValueError("expected a JSON object with an action")
     action = command["action"]
@@ -37,15 +38,21 @@ def _validate(command, views: list[View], limits: dict) -> None:
                 or not math.isfinite(value)):
             raise ValueError("answer requires exactly one finite numeric value")
         return
-    if action not in ("crop", "zoom"):
-        raise PermissionError("only crop, zoom and answer are allowed")
-    param = "box" if action == "crop" else "factor"
-    if set(command) != {"action", "image_id", param}:
-        raise ValueError(f"{action} requires exactly image_id and {param}")
+    if action in ("crop", "zoom"):
+        param = "box" if action == "crop" else "factor"
+        if set(command) != {"action", "image_id", param}:
+            raise ValueError(f"{action} requires exactly image_id and {param}")
+    elif vision is not None and action in FIELDS:
+        vision.validate(command)
+        if action != "read_text":
+            return
+    else:
+        raise PermissionError("Unknown tool." if vision else "only crop, zoom and answer are allowed")
     image_id = command["image_id"]
     if type(image_id) is not int or not 0 <= image_id < len(views):
         raise ValueError(f"image_id must be an integer from 0 to {len(views) - 1}")
-    views[image_id].validate(command, limits)
+    if action != "read_text":
+        views[image_id].validate(command, limits)
 
 
 def _message(text: str, view: View | None = None) -> dict:
@@ -58,6 +65,10 @@ def _message(text: str, view: View | None = None) -> dict:
 
 class CropZoomAgent:
     name = "C"
+    prompt = prompts.CROP_ZOOM
+
+    def _new_vision(self) -> VisionState | None:
+        return None
 
     def __init__(self, model, limits: dict, artifact_dir: str | Path | None = None):
         for key in ("max_turns", "max_zoom", "max_pixels"):
@@ -82,14 +93,22 @@ class CropZoomAgent:
 
     def __call__(self, sample: Sample) -> dict:
         deadline = time.monotonic() + self.limits["timeout_s"]
-        original = View(sample.load_image())
+        try:
+            original = View(sample.load_image())
+        except Exception as exc:
+            return {
+                "prediction": None, "stop_reason": "input_error", "error": repr(exc),
+                "num_model_calls": 0, "num_tool_calls": 0,
+                "trace": {"stage": "load_image", "turns": []},
+            }
+        vision = self._new_vision()
         views = [original]
         turns = []
         result = {
             "prediction": None, "raw_output": None, "num_model_calls": 0, "num_tool_calls": 0,
             "trace": {"original": original.metadata(0), "turns": turns},
         }
-        prompt = prompts.CROP_ZOOM.format(
+        prompt = self.prompt.format(
             question=sample.question, width=original.image.width, height=original.image.height,
             max_zoom=self.limits["max_zoom"],
         )
@@ -133,7 +152,7 @@ class CropZoomAgent:
                 return {**result, "stop_reason": "timeout"}
 
             messages.append({"role": "assistant", "content": raw})
-            observation, new_view = self._step(raw, turn, views)
+            observation, new_view = self._step(raw, turn, views, vision)
             if turn["executed"]:
                 result["num_tool_calls"] += 1
             if turn["status"] == "answered":
@@ -151,7 +170,8 @@ class CropZoomAgent:
 
         return {**result, "stop_reason": "timeout" if time.monotonic() >= deadline else "max_turns"}
 
-    def _step(self, raw: str, turn: dict, views: list[View]) -> tuple[str, View | None]:
+    def _step(self, raw: str, turn: dict, views: list[View],
+              vision: VisionState | None) -> tuple[str, View | None]:
         """Classify malformed JSON, invalid arguments, denials and execution errors separately."""
         try:
             command = json.loads(raw, object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
@@ -163,7 +183,7 @@ class CropZoomAgent:
         if isinstance(action, str) and action and action != "answer":
             turn["tool"] = {"name": action, "executed": False}
         try:
-            _validate(command, views, self.limits)
+            _validate(command, views, self.limits, vision)
         except PermissionError as exc:
             turn["status"] = "forbidden"
             return str(exc), None
@@ -179,9 +199,40 @@ class CropZoomAgent:
         # Keep the legacy flag in sync with TV1, including calls that raise.
         turn["executed"] = turn["tool"]["executed"] = True
         try:
+            if vision is not None and action in FIELDS:
+                if action == "measure_value":
+                    turn["fallback_reason"] = vision.label_status
+                result = vision.execute(command, views)
+                # Freeze a JSON snapshot, never replace live OCR geometry or the Bar.
+                text = json.dumps(result, ensure_ascii=False, allow_nan=False)
+                turn["result"] = json.loads(text)
+                if action == "measure_value" or (
+                    action == "read_value_label" and vision.label_status == "success"
+                ):
+                    turn["value_source"] = action
+                turn["status"] = "tool_ok"
+                return f"{action}: {text}", None
             view = views[command["image_id"]].apply(command)
-        except (OSError, ValueError, OverflowError, MemoryError) as exc:
+        except Exception as exc:
             turn.update(status="tool_error", error=repr(exc))
-            return "Image operation failed. Try a smaller region or answer.", None
+            if getattr(exc, "boxes", None):
+                turn["boxes"] = exc.boxes
+            return f"{action} failed: {exc}. Try again or answer.", None
         turn["status"] = "tool_ok"
         return f"Image {len(views)}: {view.image.width}x{view.image.height} pixels.", view
+
+
+class VisionAgent(CropZoomAgent):
+    name = "B"
+    prompt = prompts.WITH_VISION
+
+    def __init__(self, model, limits, tools, settings, artifact_dir=None):
+        super().__init__(model, limits, artifact_dir)
+        for name in FIELDS:
+            if not callable(getattr(tools, name, None)):
+                raise ValueError(f"Pipeline B needs a callable {name}.")
+        self.tools = tools
+        self.settings = settings
+
+    def _new_vision(self) -> VisionState:
+        return VisionState(self.tools, self.settings)

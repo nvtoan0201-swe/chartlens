@@ -1,4 +1,4 @@
-"""Summarize Agent C errors from a single predictions file without labels."""
+"""Summarize one B or C predictions file without labels."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ from collections import Counter
 from pathlib import Path
 
 from chartlens.pipelines.agent import _invalid_constant
+from chartlens.pipelines.vision import FIELDS
 from chartlens.tv1.evaluate import read_rows
+from chartlens.tv1.trace import audit_calls
 
 RETRYABLE = {"invalid_json", "invalid_action", "forbidden", "tool_error"}
 
@@ -32,26 +34,38 @@ def _reply_error(raw, status):
 
 def summarize(path):
     seen = set()
+    config = None
     stops, errors = Counter(), Counter()
     calls = replies = executions = failures = rejected = retries = retried_questions = 0
     for _, row in read_rows(path):
         qid = row.get("qid")
-        if row.get("config") != "C" or not isinstance(qid, str) or not qid or qid in seen:
-            raise ValueError(f"Expected one C record per unique qid, got {qid!r}")
+        if config is None:
+            config = row.get("config")
+        if config not in ("B", "C") or row.get("config") != config:
+            raise ValueError("Expected one pipeline per file, either B or C")
+        if not isinstance(qid, str) or not qid or qid in seen:
+            raise ValueError(f"Expected one record per unique qid, got {qid!r}")
         seen.add(qid)
         stops[row["stop_reason"]] += 1
+        if (row["stop_reason"] == "input_error" and row.get("error")
+                and row.get("trace") == {"stage": "load_image", "turns": []}
+                and row["prediction"] is None and row["num_model_calls"] == row["num_tool_calls"] == 0):
+            continue  # TV1 cannot audit an empty trace. Keep the failure in the denominator.
+        models, executions_in_row, issue = audit_calls(row, config)
+        if issue:
+            raise ValueError(f"{qid}: {issue}")
         turns = row["trace"]["turns"]
-        if (not isinstance(turns, list) or type(row["num_model_calls"]) is not int
-                or len(turns) != row["num_model_calls"]):
-            raise ValueError(f"{qid}: model calls disagree with trace")
-        calls += len(turns)
+        if len(turns) != models:
+            raise ValueError(f"{qid}: expected one model call per turn")
+        calls += models
         tools = repairs = 0
         for index, turn in enumerate(turns):
             status = turn["status"]
             tool = turn.get("tool", {})
             ran = status in ("tool_ok", "tool_error")
+            allowed = tool.get("name") in ("crop", "zoom") or (config == "B" and tool.get("name") in FIELDS)
             if (turn["executed"] is not ran or (tool and tool["executed"] is not ran)
-                    or (ran and tool.get("name") not in ("crop", "zoom"))):
+                    or (ran and not allowed)):
                 raise ValueError(f"{qid}: inconsistent tool execution at turn {index + 1}")
             tools += ran
             rejected += bool(tool) and not ran
@@ -64,7 +78,7 @@ def summarize(path):
                     errors[error] += 1
             if index + 1 < len(turns) and status in RETRYABLE:
                 repairs += 1
-        if type(row["num_tool_calls"]) is not int or tools != row["num_tool_calls"]:
+        if tools != executions_in_row:
             raise ValueError(f"{qid}: tool calls disagree with trace")
         executions += tools
         retries += repairs
