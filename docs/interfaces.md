@@ -62,9 +62,8 @@ missing fields and wrong types.
 
 ## TV3 → B and D
 
-The following signatures and status objects are proposed for V7.
-TV2, TV3 and TV4 should agree on the shared [toolkit](../src/chartlens/toolkit.py)
-and settings before integration.
+Both B and D use the shared [toolkit](../src/chartlens/toolkit.py)
+and the same vision settings, including CLI overrides.
 Use RGB PIL images. Express boxes as `(left, top, right, bottom)` in pixels
 of the Vietnamese image, starting at the top left, with x right and y down.
 Map a transformed view back exactly once. After a crop at `(100, 50)` and
@@ -103,6 +102,34 @@ Return the actual result, marked image or error to the next turn. Record
 each raw reply, validation outcome, parameters, execution flag and result.
 Count repair turns. Accept a valid answer on the final turn. On exhaustion
 without an answer, record a null prediction and the stop reason.
+
+### Configuration C checks
+
+- **Coordinates for TV3.** Use `View.to_original(x, y)` from
+  [views.py](../src/chartlens/views.py) on each corner of a box. A view's
+  origin already includes all parent crops and its scale includes all zooms.
+  Keep fractional coordinates until a pixel operation needs integers. Keep
+  right and bottom edges exclusive. For example, after a crop at (100, 50)
+  and a 2x zoom, crop again at (30, 10). The new origin is (115, 55) and
+  (10, 10) maps to (120, 60). The offline test `test_mapping_to_original`
+  reproduces this example.
+- **Tools for TV2 and TV3.** B uses the five functions defined by
+  [TV3](tv3.md) and the [model command format](../README.md#tv3-requests-in-b).
+  D uses the same functions in a fixed order and checks the printed label first.
+  C rejects all five specialized tools, even when a toolkit is installed.
+- **Counts for TV1.** Count one model call per entry in `trace.turns`.
+  Only a nested `tool` object with `executed: true` counts as a tool call.
+  For example, a crop, a rejected OCR request, a zoom and an answer give
+  four model calls and two tool calls. A timeout before a model reply
+  still has a turn if the request started. Check failed executions separately
+  from rejected requests with [the error summary](../README.md#check-agent-errors-offline).
+- **Pre-model input failure.** If a sample image cannot be loaded, B/C record
+  `input_error`, the error, `trace.stage = "load_image"`, no turns and zero calls.
+  Keep the row. TV1 currently flags all empty traces, including this case.
+  Coordinate strict scoring with TV1. Never add a fictitious model turn.
+- **Resume for TV2.** Only the B/C CLI checks run ownership before `start_run`.
+  The shared runner signature and predictions schema are unchanged. Direct
+  callers of the runner must still use distinct run directories.
 
 ## Pipelines → TV1
 

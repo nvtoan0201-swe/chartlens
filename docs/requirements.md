@@ -64,5 +64,6 @@ four configurations use the same Vietnamese inputs and frozen
 
 The team reviews conclusions and checks the paper's numbers against the notebook.
 The [pipeline registry](../src/chartlens/pipelines/__init__.py) lists what the
-current checkout can run. This checkout registers A and D. D also needs TV3's
-toolkit. B and C are part of the plan and require integration here.
+current checkout can run. A, B, C and D are registered. B and D need the
+TV3 toolkit. C can execute only crop and zoom. Validation on the shared
+server is still needed before freezing the agents.

@@ -2,15 +2,19 @@
 
 LM05: Multimodal Agents for Visual Reasoning in Question Answering on Complex Charts.
 
-Two configurations on ChartBench numeric questions (NQA), both using **Qwen2.5-VL-3B-Instruct**
+Four configurations on ChartBench numeric questions (NQA), all using **Qwen2.5-VL-3B-Instruct**
 served from one shared Colab T4:
 
 - **A, direct answer.** The original image and the question go to Qwen, which returns a single number.
+- **B, vision agent.** The same loop and limits as C, with five additional TV3 tools.
+- **C, crop and zoom agent.** Qwen answers immediately or requests one image operation per turn.
+  The agent validates the request and returns the actual image to Qwen. No OCR or D toolkit is needed.
 - **D, fixed pipeline.** Qwen extracts keywords (series, category), then toolkit functions run in a fixed
-  order: read text → legend color → find bar → measure value along the axis.
+  order: read text → legend color if needed → locate the bar → read its printed label.
+  D measures along the axis only for a missing or ambiguous label.
 
 The model runs only on the shared server (Colab T4, about 7 GB in fp16). Every run calls it
-over HTTP, so running A and D needs no GPU.
+over HTTP, so the client needs no GPU.
 
 ## LM05 V7 team plan
 
@@ -34,8 +38,9 @@ src/chartlens/
   model/remote.py    RemoteQwenVL: client for the shared server (ask / chat)
   model/qwen.py      QwenVL: inference used inside the server
   model/parsing.py   number and keyword parsing
-  prompts.py         prompts for A and D
-  pipelines/         direct.py (A), fixed.py (D), registry
+  prompts.py         prompts for A, B, C and D
+  pipelines/         direct.py (A), agent.py (B/C), vision.py (B state), fixed.py (D), registry
+  views.py           crop, zoom and coordinate transforms back to the input image
   toolkit.py         functions D expects from its toolkit module
   runner.py          run directory, logging, checkpoint/resume, summary
   run.py             CLI: run a configuration
@@ -85,14 +90,16 @@ data/images/...
 
 Or point to them anywhere with `--set data.questions=... data.image_root=...`.
 
-### 4. Run A and D on dev
+For V7 R3, explicitly set both paths to the verified Hub split. Older local
+inputs may have the same IDs but different images or questions. Use a fresh
+run directory for each release and configuration.
 
-```bash
-python -m chartlens.run --pipeline A --split dev
-python -m chartlens.run --pipeline D --split dev   # needs the toolkit module, see Integration
-```
+### 4. Run on verified R3 dev inputs
 
-On Colab, open `notebooks/chartlens_colab.ipynb` (a CPU runtime is enough) and run the cells top to bottom.
+Use the PowerShell example below for B and C. The same R3 input overrides
+apply to A and D. Select a different run name for each configuration.
+
+For A and D on Colab, open `notebooks/chartlens_colab.ipynb` (a CPU runtime is enough) and run the cells top to bottom.
 Results are written to Google Drive.
 
 To score saved dev predictions, use section 5.1 in Colab or run the following
@@ -108,15 +115,10 @@ and local file option. Test answers remain private.
 
 ### 5. Test split
 
-Run the test split only after freezing the following on dev: model revision, `min_pixels`/`max_pixels`,
-decoding, prompts and the scoring rule.
-
-```bash
-python -m chartlens.run --pipeline A --split test
-python -m chartlens.run --pipeline D --split test
-```
-
-Predictions are in `runs/A_test/predictions.jsonl` and `runs/D_test/predictions.jsonl`.
+Freeze the model revision, `min_pixels`/`max_pixels`, decoding, prompts, agent limits
+and scoring rule on dev first. For the official run, use `--split test` with both
+input overrides pointing to the verified R3 test directory. Keep a separate
+run name for each pipeline. See [TV1](docs/tv1.md) for the handoff.
 
 ### Useful options
 
@@ -127,6 +129,112 @@ Predictions are in `runs/A_test/predictions.jsonl` and `runs/D_test/predictions.
 | `--run-name NAME` | write to `runs/NAME` instead of `runs/<pipeline>_<split>` |
 | `--set key.sub=value ...` | override a config value, e.g. `data.questions=/path/q.jsonl` |
 
+## Configurations B and C
+
+After installing the dev dependencies, run `python -m pytest -q tests/test_agent.py tests/test_agent_b.py` offline.
+The tests generate images locally and script model replies. No Colab credentials, model weights or
+dataset are needed. To also exercise the remote API in memory, install the optional test clients
+with `python -m pip install fastapi httpx httpx2` and run `python -m pytest -q tests/test_remote.py`.
+
+Only after TV2 confirms the server, set its URL and token in the environment.
+For B, install Tesseract with `vie` and `eng` on the client first. From the
+repository root, smoke-test one R3 dev question in each configuration.
+
+```powershell
+$py = '.\.venv\Scripts\python.exe'
+if (Test-Path "$env:ProgramFiles\Tesseract-OCR\tesseract.exe") {
+    $env:Path = "$env:ProgramFiles\Tesseract-OCR;$env:Path"
+}
+if ((Test-Path '.\.venv\tessdata\vie.traineddata') -and (Test-Path '.\.venv\tessdata\eng.traineddata')) {
+    $env:TESSDATA_PREFIX = (Resolve-Path '.\.venv\tessdata').Path
+}
+$langs = & tesseract --list-langs
+if ($langs -notcontains 'vie' -or $langs -notcontains 'eng') { throw 'Install vie and eng for Tesseract' }
+$dev = & $py -m chartlens.tv1.hub --split dev
+if ($LASTEXITCODE -ne 0) { throw 'R3 verification failed' }
+$inputs = @("data.questions=$dev/questions.runner.jsonl", "data.image_root=$dev/images")
+& $py -m chartlens.smoke
+if ($LASTEXITCODE -ne 0) { throw 'Server check failed' }
+& $py -m chartlens.run --pipeline C --split dev --limit 1 --run-name C_R3_dev_probe_01 --set @inputs
+if ($LASTEXITCODE -ne 0) { throw 'C probe interrupted' }
+& $py -m chartlens.run --pipeline B --split dev --limit 1 --run-name B_R3_dev_probe_01 --set @inputs
+if ($LASTEXITCODE -ne 0) { throw 'B probe interrupted' }
+```
+
+The [TV1 dev stages](docs/tv1.md) use balanced prefixes of 12, 30 and 60 questions.
+Start each stage with fresh run names, such as `C_R3_dev12_01` and `B_R3_dev12_01`.
+Use `--limit 12` or `--limit 30` for the pilots and omit the limit for all 60.
+On resume, the limit counts only new questions. If the server disconnects,
+the runner leaves the interrupted ID pending. For a pilot, subtract the number
+of saved rows from the stage size before resuming each pipeline.
+
+Each question starts with image 0 and a fresh conversation. Example sequence of model replies,
+one JSON object per turn:
+
+```jsonl
+{"action":"crop","image_id":0,"box":[100,50,300,150]}
+{"action":"zoom","image_id":1,"factor":2}
+{"action":"answer","value":12.5}
+```
+
+Use integer pixels in the selected image, with right and bottom edges excluded. Every successful
+crop or zoom creates a new image ID. Earlier IDs remain selectable. Only the original and most recent
+view are sent with the text history. To map a point back to the original, use
+`View.to_original(x, y)` or add `(x / scale, y / scale)` to the recorded origin.
+
+The `agent` settings in `configs/default.yaml` are provisional. Every model call consumes one turn,
+including retries. A valid numeric answer on the final turn counts. The wall-clock timeout is
+checked between steps. It cannot interrupt an in-flight request, but a late answer is discarded.
+Use a new run name for changes to the prompt, code, inputs or limits.
+
+### TV3 requests in B
+
+Each call uses one turn. A grouped chart with no readable label can require
+the full default budget of six turns, including the final answer.
+
+```jsonl
+{"action":"read_text","image_id":0}
+{"action":"get_color","series":"Blue"}
+{"action":"locate_bar","category":"2020"}
+{"action":"read_value_label"}
+{"action":"measure_value"}
+{"action":"answer","value":6.2}
+```
+
+This example assumes a missing or ambiguous label. A successful label,
+including zero, blocks interpolation. The agent may answer immediately.
+Skip the color lookup for a single series. Only OCR selects a view. A new
+OCR request clears all dependent selections. Later calls receive the
+original image and live TV3 objects. Only JSON snapshots go into the trace.
+See [TV3](docs/tv3.md) for geometry requirements.
+
+Each entry in `trace.turns` has `type: "turn"` and represents one model call, including retries
+and calls that failed before a reply arrived. A named tool request includes a `tool` object,
+for example `{"name":"crop","executed":true}`. Rejected requests have `tool.executed: false`.
+Answers and malformed JSON have no `tool` object. Count only `tool.executed: true` entries,
+including failed executions. The original turn-level `executed` flag is kept for compatibility.
+Inspect the raw reply, validation status, command, result and image path when available.
+There is no fallback to another configuration.
+
+### Check agent errors offline
+
+Run this against one B or C predictions file. The command prints aggregate JSON,
+leaves the file unchanged and needs neither labels nor a model server.
+
+```bash
+python -m chartlens.agent_errors runs/C_R3_dev_probe_01/predictions.jsonl
+python -m chartlens.agent_errors runs/B_R3_dev_probe_01/predictions.jsonl
+```
+
+Each rate includes its count and denominator. A zero denominator gives `null`.
+Syntax errors, invalid fields (including duplicate keys and invalid parameters)
+and forbidden actions use all received replies, including retries. A failed
+model call without a reply is counted separately. Rejected tool requests
+include both forbidden actions and named tools with invalid arguments.
+Tool failures use executed calls only. A retry is a subsequent model call
+after a rejected reply or failed tool. A successful crop followed by a zoom
+is a normal continuation. See the [handoff checks](docs/interfaces.md#configuration-c-checks).
+
 ## Outputs
 
 Each run directory `runs/<pipeline>_<split>/` contains:
@@ -136,7 +244,7 @@ Each run directory `runs/<pipeline>_<split>/` contains:
 | `predictions.jsonl` | one record per question |
 | `summary.json` | counts, stop reasons, mean latency/model time, call totals |
 | `config.yaml`, `env.json`, `run.log` | exact config, package versions, full log |
-| `artifacts/` | D: image with the located bar marked (`<qid>_bar.png`) |
+| `artifacts/` | B/C: intermediate views linked from the trace. D: marked bar (`<qid>_bar.png`) |
 
 Each line of `predictions.jsonl` looks like this:
 
@@ -153,7 +261,7 @@ Each line of `predictions.jsonl` looks like this:
   `num_model_calls` and `num_tool_calls`. The runner fills them for every configuration.
   `dataset` is `data.hub.repo_id` from the config, which the scorer checks.
 - `status` is `ok` when there is a prediction, otherwise `failed`. An `ok` answer can still be wrong.
-- `trace.events` has one entry per model or tool call, including calls that raised.
+- A/D use `trace.events` for individual calls. B/C use `trace.turns` with nested tool requests.
 - D reads the printed label first (`value_source: "label"`). It measures along the axis
   (`value_source: "axis"`) only when the label is missing or ambiguous, see `measure_reason`.
 
@@ -161,8 +269,9 @@ Each line of `predictions.jsonl` looks like this:
 - `latency_s` is wall-clock time per question, including network and server queueing.
   `model_time_s` is generation time on the server only. Use it when comparing configurations.
 - Stop reasons:
-  - both: `answered`, `oom`, `timeout`, `model_error`, `error` (anything outside a model or tool call)
+  - all: `answered`, `oom`, `timeout`, `model_error`, `error`
   - A: `no_number`
+  - B/C: `max_turns`, `input_error`
   - D: `keyword_json_invalid` (syntax), `keyword_schema_invalid` (fields or types), `not_found:<step>`, `not_implemented:<step>`, `tool_error:<step>`
 
 ### Resume and re-run
@@ -172,8 +281,11 @@ Each line of `predictions.jsonl` looks like this:
 - **Lost server:** if the server stays unreachable after the retries, the run stops without recording
   the current question. Redeploy, set the new `CHARTLENS_URL` and run the same command to resume.
   Timeouts are recorded as valid failures and are not rerun.
-- **Start over:** delete the run directory, or use a new `--run-name`.
-- A run will not resume if `model` or `seed` changed since it started.
+- **Start over:** use a new `--run-name`.
+- A run will not resume if `model` or `seed` changed. B/C also check `agent` and `data`.
+  B checks `toolkit` and `vision`. Before calling the shared runner, the B/C CLI
+  checks `agent_pipeline.txt` and any existing prediction rows. The marker keeps
+  pipeline identity separate from the common config snapshot.
 
 ## Shared model server
 
@@ -212,7 +324,7 @@ model.num_calls, model.total_model_time_s
 **TV3 vision tools:** Install Tesseract with Vietnamese and English, then
 run `python -m pip install -e ".[vision]"`. See [the TV3 guide](docs/tv3.md)
 for the five tools, the single-image inspector and the B/D handoff.
-D passes the run's `vision` settings to `read_text`. B can bind the same
+D passes the run's `vision` settings to `read_text`. B binds the same
 settings with `chartlens.tools.with_settings(cfg["vision"])`.
 
 **Toolkit for D:** the module named by `toolkit` in the config (default `chartlens.tools`)
