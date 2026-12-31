@@ -1,3 +1,4 @@
+import dataclasses
 import json
 from types import SimpleNamespace
 
@@ -6,6 +7,7 @@ from PIL import Image
 
 from chartlens.io import read_jsonl
 from chartlens.pipelines import DirectAnswer, FixedPipeline
+from chartlens.pipelines.fixed import _label_in_question
 from chartlens.runner import run_pipeline
 from chartlens.toolkit import ToolNotFound, load_toolkit
 from conftest import FakeModel
@@ -235,3 +237,38 @@ def test_swapped_keywords(samples, colors, legend, series, category, swapped, st
     if swapped:
         located = next(e for e in out["trace"]["events"] if e.get("name") == "locate_bar")
         assert located["params"]["category"] == "2020"
+
+
+@pytest.mark.parametrize("question, category, used, stop_reason", [
+    # Qwen returned the axis title. The question names one label.
+    ("Doanh thu vào năm 2020 là bao nhiêu?", "Năm", "2020", "answered"),
+    ("Doanh thu năm 2020, theo biểu đồ?", "Năm", "2020", "answered"),
+    # A category on the axis stays, whatever the question names.
+    ("Doanh thu vào năm 2021 là bao nhiêu?", "2020", None, "answered"),
+    # No label, several labels or only a part of a longer name: fail as before.
+    ("Doanh thu là bao nhiêu?", "Năm", None, "not_found:locate_bar"),
+    ("Doanh thu năm 2020 và 2021 là bao nhiêu?", "Năm", None, "not_found:locate_bar"),
+    ("Doanh thu ngày 2020-01-04 là bao nhiêu?", "Ngày", None, "not_found:locate_bar"),
+    ("Doanh thu ngày 04/01/2020 là bao nhiêu?", "Ngày", None, "not_found:locate_bar"),
+    ("Doanh thu của mã 12020 là bao nhiêu?", "Mã", None, "not_found:locate_bar"),
+])
+def test_category_from_question(samples, question, category, used, stop_reason):
+    image, tools = _chart_tools([BLUE, BLUE])
+    image.save(samples[0].image)
+    reply = json.dumps({"series": None, "category": category})
+    model = FakeModel(reply)
+    out = FixedPipeline(model, tools)(dataclasses.replace(samples[0], question=question))
+    assert out["trace"]["category_from_question"] == used and out["stop_reason"] == stop_reason
+    assert out["trace"]["keywords"] == {"series": None, "category": category}
+    assert out.get("prediction") == (6.2 if stop_reason == "answered" else None)
+    assert out["num_model_calls"] == 1
+
+
+@pytest.mark.parametrize("question, label", [
+    ("Số hội viên vào THÁNG  1 là bao nhiêu?", "Tháng 1"),
+    ("Số hội viên vào tháng 12 là bao nhiêu?", "Tháng 12"),
+    ("Điểm theo thang 1 là bao nhiêu?", None),  # a scale, not a month
+])
+def test_label_in_question_matches_whole_names_with_marks(question, label):
+    ocr = [{"role": "category", "text": text} for text in ("Tháng 1", "Tháng 12", "la")]
+    assert _label_in_question(question, "Tháng", ocr) == label

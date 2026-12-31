@@ -151,6 +151,16 @@ With several bar colors the category must also be in the legend. Unclear cases s
 The error was noticed on test answers without their scores, so report test runs before and after this change.
 The model, prompts, tools and settings are unchanged.
 
+#### Axis title instead of a label
+
+`D_swap_test` gave no answer for 27 of 300 test questions. In 10 of them Qwen returned the axis title as
+`category`, for example "Năm" for "... vào năm 2016 ...". If the category is not an axis label, D now uses the axis
+label named in the question. It must be the only one named, as a whole name with the same Vietnamese marks.
+Otherwise the question fails as before. The rule adds no model call.
+This error was also noticed on test answers without their scores, and no dev question has it. Dev only shows
+that the rule breaks nothing, so report test runs before and after this change.
+The model, prompts, tools and settings are unchanged.
+
 ### Useful options
 
 | option | meaning |
@@ -298,6 +308,8 @@ Each line of `predictions.jsonl` looks like this:
 - D skips the legend color step when all bars share one color (`trace.bar_colors` is 1).
 - D swaps the two keywords when the printed labels show that Qwen put them in each other's field
   (`trace.keywords_swapped`). `trace.keywords` keeps the original reply.
+- D replaces a category that is not an axis label with the only axis label named in the question
+  (`trace.category_from_question`, `null` if not used).
 - D reads the printed label first (`value_source: "label"`). It measures along the axis
   (`value_source: "axis"`) only when the label is missing or ambiguous, see `measure_reason`.
 
