@@ -4,7 +4,7 @@
     python -m chartlens.serve --port 8000
 
 Endpoints (all need `Authorization: Bearer <token>`):
-    GET  /health  -> model settings and GPU memory
+    GET  /health  -> model settings, library versions and GPU memory
     POST /chat    {"messages": [...], "max_new_tokens": int|null} -> {"text", "model_time_s"}
 
 Requests are processed one at a time (one T4), so `model_time_s` is pure generation
@@ -19,7 +19,7 @@ import time
 
 from chartlens.config import load_config
 from chartlens.model.remote import decode_messages
-from chartlens.runner import empty_cuda_cache, gpu_memory
+from chartlens.runner import empty_cuda_cache, environment, gpu_memory
 
 
 def create_app(model, token: str, model_cfg: dict):
@@ -36,10 +36,11 @@ def create_app(model, token: str, model_cfg: dict):
 
     app = FastAPI(title="chartlens", dependencies=[Depends(check_token)])
     lock = threading.Lock()
+    env = environment()
 
     @app.get("/health")
     def health():
-        return {"model": model_cfg, "num_calls": model.num_calls, **gpu_memory()}
+        return {"model": model_cfg, "num_calls": model.num_calls, "environment": env, **gpu_memory()}
 
     @app.post("/chat")
     def chat(req: ChatRequest):

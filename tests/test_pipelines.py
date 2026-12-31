@@ -1,3 +1,5 @@
+import dataclasses
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -5,6 +7,7 @@ from PIL import Image
 
 from chartlens.io import read_jsonl
 from chartlens.pipelines import DirectAnswer, FixedPipeline
+from chartlens.pipelines.fixed import _label_in_question
 from chartlens.runner import run_pipeline
 from chartlens.toolkit import ToolNotFound, load_toolkit
 from conftest import FakeModel
@@ -162,3 +165,112 @@ def test_load_toolkit_checks_module_and_functions():
         load_toolkit("chartlens.no_such_tools")
     with pytest.raises(SystemExit, match="missing: read_text"):
         load_toolkit("chartlens.prompts")
+
+
+def _chart_tools(colors, legend=()):
+    """Real TV3 geometry on a drawn chart. Only the OCR text is supplied."""
+    from PIL import ImageDraw
+
+    from chartlens import tools
+    from chartlens.config import load_config
+    from chartlens.tools.layout import segment
+    from chartlens.tools.ocr import Observations
+
+    settings = load_config("configs/default.yaml")["vision"]
+    image = Image.new("RGB", (480, 380), "white")
+    draw = ImageDraw.Draw(image)
+    draw.line((60, 50, 60, 300, 440, 300), fill="black")
+    for x, top, color in zip((100, 133, 300, 333) if len(set(colors)) > 1 else (100, 300), (150, 100, 180, 120), colors):
+        draw.rectangle((x, top, x + 29, 299), fill=color)
+    ocr = Observations(segment(image, settings)[0], settings)
+    row = lambda role, text, box, **extra: dict(role=role, text=text, box=box, confidence=95, **extra)
+    ocr.extend([row("category", "2020", (100, 311, 130, 330)), row("category", "2021", (300, 311, 330, 330)),
+                row("candidate", "6,2", (104, 130, 126, 144)), *legend])
+    return image, SimpleNamespace(**{**vars(tools), "read_text": lambda img: ocr})
+
+
+BLUE, RED = (30, 100, 200), (210, 40, 40)
+
+
+@pytest.mark.parametrize("series", ['"Doanh thu"', "null"])
+def test_single_series_without_legend_ignores_the_series_name(samples, series):
+    image, tools = _chart_tools([BLUE, BLUE])
+    image.save(samples[0].image)
+    out = FixedPipeline(FakeModel('{"series": %s, "category": "2020"}' % series), tools)(samples[0])
+    assert out["prediction"] == 6.2 and out["trace"]["bar_colors"] == 1
+    assert tool_names(out) == ["read_text", "locate_bar", "read_value_label"]
+
+
+def test_multi_series_still_needs_the_legend(samples):
+    image, tools = _chart_tools([BLUE, RED, BLUE, RED])
+    image.save(samples[0].image)
+    out = FixedPipeline(FakeModel('{"series": "Doanh thu", "category": "2020"}'), tools)(samples[0])
+    assert out["trace"]["bar_colors"] == 2 and out["stop_reason"] == "not_found:get_color"
+
+
+def _legend(*names):
+    return [{"role": "legend", "text": name, "box": (0, 0, 9, 9), "confidence": 95, "color": color}
+            for name, color in zip(names, (BLUE, RED))]
+
+
+@pytest.mark.parametrize("colors, legend, series, category, swapped, stop_reason", [
+    # One color: the series is an axis label, the category is an axis title or the legend entry.
+    ([BLUE, BLUE], (), "2020", "Doanh thu", True, "answered"),
+    ([BLUE, BLUE], _legend("Tháng 1"), "2020", "Tháng 1", True, "answered"),
+    # Several colors: each keyword is printed in the place of the other one.
+    ([BLUE, RED, BLUE, RED], _legend("Điện tử", "Quần áo"), "2020", "Dien tu", True, "answered"),
+    # Correct keywords stay, also when the series is an axis label too.
+    ([BLUE, RED, BLUE, RED], _legend("Điện tử", "Quần áo"), "Điện tử", "2020", False, "answered"),
+    ([BLUE, BLUE], (), "2021", "2020", False, "answered"),
+    # Unclear cases fail as before.
+    ([BLUE, BLUE], (), "Doanh thu", "Năm", False, "not_found:locate_bar"),
+    ([BLUE, RED, BLUE, RED], _legend("Điện tử", "Quần áo"), "2020", "Doanh thu", False, "not_found:get_color"),
+])
+def test_swapped_keywords(samples, colors, legend, series, category, swapped, stop_reason):
+    image, tools = _chart_tools(colors, legend)
+    image.save(samples[0].image)
+    reply = json.dumps({"series": series, "category": category})
+    out = FixedPipeline(FakeModel(reply), tools)(samples[0])
+    assert out["trace"]["keywords_swapped"] is swapped and out["stop_reason"] == stop_reason
+    assert out["trace"]["keywords"] == {"series": series, "category": category}
+    assert out.get("prediction") == (6.2 if stop_reason == "answered" else None)
+    if swapped:
+        located = next(e for e in out["trace"]["events"] if e.get("name") == "locate_bar")
+        assert located["params"]["category"] == "2020"
+
+
+@pytest.mark.parametrize("question, category, used, stop_reason", [
+    # Qwen returned the axis title. The question names one label.
+    ("Doanh thu vào năm 2020 là bao nhiêu?", "Năm", "2020", "answered"),
+    ("Doanh thu năm 2020, theo biểu đồ?", "Năm", "2020", "answered"),
+    # A category on the axis stays, whatever the question names.
+    ("Doanh thu vào năm 2021 là bao nhiêu?", "2020", None, "answered"),
+    # No label, several labels or only a part of a longer name: fail as before.
+    ("Doanh thu là bao nhiêu?", "Năm", None, "not_found:locate_bar"),
+    ("Doanh thu năm 2020 và 2021 là bao nhiêu?", "Năm", None, "not_found:locate_bar"),
+    ("Doanh thu ngày 2020-01-04 là bao nhiêu?", "Ngày", None, "not_found:locate_bar"),
+    ("Doanh thu ngày 04/01/2020 là bao nhiêu?", "Ngày", None, "not_found:locate_bar"),
+    ("Doanh thu của mã 12020 là bao nhiêu?", "Mã", None, "not_found:locate_bar"),
+])
+def test_category_from_question(samples, question, category, used, stop_reason):
+    image, tools = _chart_tools([BLUE, BLUE])
+    image.save(samples[0].image)
+    reply = json.dumps({"series": None, "category": category})
+    model = FakeModel(reply)
+    out = FixedPipeline(model, tools)(dataclasses.replace(samples[0], question=question))
+    assert out["trace"]["category_from_question"] == used and out["stop_reason"] == stop_reason
+    assert out["trace"]["keywords"] == {"series": None, "category": category}
+    assert out.get("prediction") == (6.2 if stop_reason == "answered" else None)
+    assert out["num_model_calls"] == 1
+
+
+@pytest.mark.parametrize("question, label", [
+    ("Số hội viên vào THÁNG  1 là bao nhiêu?", "Tháng 1"),
+    ("Số hội viên vào tháng 12 là bao nhiêu?", "Tháng 12"),
+    ("Điểm theo thang 1 là bao nhiêu?", None),  # a scale, not a month
+    ("Thị phần của LG là bao nhiêu?", "LG"),
+    ("Tuổi thọ của Italy là bao nhiêu năm?", None),  # "là" and "Là" are misread labels
+])
+def test_label_in_question_matches_whole_names_with_marks(question, label):
+    ocr = [{"role": "category", "text": text} for text in ("Tháng 1", "Tháng 12", "LG", "là", "Là")]
+    assert _label_in_question(question, "Tháng", ocr) == label

@@ -113,12 +113,55 @@ python -m chartlens.tv1.evaluate --dev-from-hub --configs A --predictions runs/A
 See [dev scoring](docs/tv1.md#score-dev-predictions) for the Python helper
 and local file option. Test answers remain private.
 
+### Environment of the A and D runs
+
+| | Model server (Colab) | Client (OCR, runner) |
+|---|---|---|
+| Hardware | Tesla T4, 14.56 GB | CPU only |
+| Python | 3.13.18 | 3.13.14 |
+| Model | `Qwen/Qwen2.5-VL-3B-Instruct` at `66285546d2b821cf421d4f5eb2576359d3770cd3`, fp16, sdpa, no quantization | |
+| Libraries | torch 2.14.1+cu130, transformers 4.57.6, accelerate 1.16.0 | Tesseract 5.5.0 (vie+eng), pytesseract 0.3.13, opencv-python-headless 5.1.0.95 |
+| Shared | pillow 13.0.0, numpy 2.4.6 | pillow 13.0.0, numpy 2.6.0 |
+
+Decoding is greedy and the seed is 42. Each run directory records the exact versions in
+`env.json` (client) and `server.jsonl` (server).
+
 ### 5. Test split
 
 Freeze the model revision, `min_pixels`/`max_pixels`, decoding, prompts, agent limits
 and scoring rule on dev first. For the official run, use `--split test` with both
 input overrides pointing to the verified R3 test directory. Keep a separate
 run name for each pipeline. See [TV1](docs/tv1.md) for the handoff.
+
+#### Change after the first test run
+
+The first D test run (`D_test`, commit `2d8e984`) gave no answer for 126 of 300 questions. In 100 of
+them the chart had a single series and no legend, but the model named a series and D stopped at the
+legend step. The V7 plan skips this step for single-series charts, so D now checks the bar colors.
+The fix was checked on dev and on new charts, before any test score was known. D was rerun
+on all 300 questions as `D_test_v2`. The model, prompts, OCR settings and A are unchanged.
+
+#### Swapped keywords
+
+`D_main_test` (D with the R3 vision tools) still gave no answer for 86 of 300 test questions. In most
+of them Qwen returned the axis label as `series`, for example series "Vàng" and category "Số huy chương"
+on a chart with the bars Đồng, Bạc and Vàng. Both unanswered dev questions (`dev-3-1571` and `dev-1-1004`)
+have the same error. D now swaps the keywords if the series is an axis label and the category is not.
+With several bar colors the category must also be in the legend. Unclear cases still fail.
+The error was noticed on test answers without their scores, so report test runs before and after this change.
+The model, prompts, tools and settings are unchanged.
+
+#### Axis title instead of a label
+
+`D_swap_test` gave no answer for 27 of 300 test questions. In 10 of them Qwen returned the axis title as
+`category`, for example "Năm" for "... vào năm 2016 ...". If the category is not an axis label, D now uses the axis
+label named in the question. It must be the only one named, as a whole name with the same Vietnamese marks.
+A label without a digit must also be capitalized in both places, because OCR can misread a label as a common
+word such as "là".
+Otherwise the question fails as before. The rule adds no model call.
+This error was also noticed on test answers without their scores, and no dev question has it. Dev only shows
+that the rule breaks nothing, so report test runs before and after this change.
+The model, prompts, tools and settings are unchanged.
 
 ### Useful options
 
@@ -243,7 +286,8 @@ Each run directory `runs/<pipeline>_<split>/` contains:
 |---|---|
 | `predictions.jsonl` | one record per question |
 | `summary.json` | counts, stop reasons, mean latency/model time, call totals |
-| `config.yaml`, `env.json`, `run.log` | exact config, package versions, full log |
+| `config.yaml`, `env.json`, `run.log` | exact config, code commit and package versions of the client, full log |
+| `server.jsonl` | model settings, library versions and GPU of the server, one line per start or resume |
 | `artifacts/` | B/C: intermediate views linked from the trace. D: marked bar (`<qid>_bar.png`) |
 
 Each line of `predictions.jsonl` looks like this:
@@ -261,7 +305,13 @@ Each line of `predictions.jsonl` looks like this:
   `num_model_calls` and `num_tool_calls`. The runner fills them for every configuration.
   `dataset` is `data.hub.repo_id` from the config, which the scorer checks.
 - `status` is `ok` when there is a prediction, otherwise `failed`. An `ok` answer can still be wrong.
-- A/D use `trace.events` for individual calls. B/C use `trace.turns` with nested tool requests.
+- A/D use `trace.events`, with one entry per model or tool call, including calls that raised.
+  B/C use `trace.turns` with nested tool requests.
+- D skips the legend color step when all bars share one color (`trace.bar_colors` is 1).
+- D swaps the two keywords when the printed labels show that Qwen put them in each other's field
+  (`trace.keywords_swapped`). `trace.keywords` keeps the original reply.
+- D replaces a category that is not an axis label with the only axis label named in the question
+  (`trace.category_from_question`, `null` if not used).
 - D reads the printed label first (`value_source: "label"`). It measures along the axis
   (`value_source: "axis"`) only when the label is missing or ambiguous, see `measure_reason`.
 
