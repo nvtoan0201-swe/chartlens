@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -203,3 +204,34 @@ def test_multi_series_still_needs_the_legend(samples):
     image.save(samples[0].image)
     out = FixedPipeline(FakeModel('{"series": "Doanh thu", "category": "2020"}'), tools)(samples[0])
     assert out["trace"]["bar_colors"] == 2 and out["stop_reason"] == "not_found:get_color"
+
+
+def _legend(*names):
+    return [{"role": "legend", "text": name, "box": (0, 0, 9, 9), "confidence": 95, "color": color}
+            for name, color in zip(names, (BLUE, RED))]
+
+
+@pytest.mark.parametrize("colors, legend, series, category, swapped, stop_reason", [
+    # One color: the series is an axis label, the category is an axis title or the legend entry.
+    ([BLUE, BLUE], (), "2020", "Doanh thu", True, "answered"),
+    ([BLUE, BLUE], _legend("Tháng 1"), "2020", "Tháng 1", True, "answered"),
+    # Several colors: each keyword is printed in the place of the other one.
+    ([BLUE, RED, BLUE, RED], _legend("Điện tử", "Quần áo"), "2020", "Dien tu", True, "answered"),
+    # Correct keywords stay, also when the series is an axis label too.
+    ([BLUE, RED, BLUE, RED], _legend("Điện tử", "Quần áo"), "Điện tử", "2020", False, "answered"),
+    ([BLUE, BLUE], (), "2021", "2020", False, "answered"),
+    # Unclear cases fail as before.
+    ([BLUE, BLUE], (), "Doanh thu", "Năm", False, "not_found:locate_bar"),
+    ([BLUE, RED, BLUE, RED], _legend("Điện tử", "Quần áo"), "2020", "Doanh thu", False, "not_found:get_color"),
+])
+def test_swapped_keywords(samples, colors, legend, series, category, swapped, stop_reason):
+    image, tools = _chart_tools(colors, legend)
+    image.save(samples[0].image)
+    reply = json.dumps({"series": series, "category": category})
+    out = FixedPipeline(FakeModel(reply), tools)(samples[0])
+    assert out["trace"]["keywords_swapped"] is swapped and out["stop_reason"] == stop_reason
+    assert out["trace"]["keywords"] == {"series": series, "category": category}
+    assert out.get("prediction") == (6.2 if stop_reason == "answered" else None)
+    if swapped:
+        located = next(e for e in out["trace"]["events"] if e.get("name") == "locate_bar")
+        assert located["params"]["category"] == "2020"

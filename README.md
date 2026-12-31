@@ -141,6 +141,16 @@ legend step. The V7 plan skips this step for single-series charts, so D now chec
 The fix was checked on dev and on new charts, before any test score was known. D was rerun
 on all 300 questions as `D_test_v2`. The model, prompts, OCR settings and A are unchanged.
 
+#### Swapped keywords
+
+`D_main_test` (D with the R3 vision tools) still gave no answer for 86 of 300 test questions. In most
+of them Qwen returned the axis label as `series`, for example series "Vàng" and category "Số huy chương"
+on a chart with the bars Đồng, Bạc and Vàng. Both unanswered dev questions (`dev-3-1571` and `dev-1-1004`)
+have the same error. D now swaps the keywords if the series is an axis label and the category is not.
+With several bar colors the category must also be in the legend. Unclear cases still fail.
+The error was noticed on test answers without their scores, so report test runs before and after this change.
+The model, prompts, tools and settings are unchanged.
+
 ### Useful options
 
 | option | meaning |
@@ -286,6 +296,8 @@ Each line of `predictions.jsonl` looks like this:
 - A/D use `trace.events`, with one entry per model or tool call, including calls that raised.
   B/C use `trace.turns` with nested tool requests.
 - D skips the legend color step when all bars share one color (`trace.bar_colors` is 1).
+- D swaps the two keywords when the printed labels show that Qwen put them in each other's field
+  (`trace.keywords_swapped`). `trace.keywords` keeps the original reply.
 - D reads the printed label first (`value_source: "label"`). It measures along the axis
   (`value_source: "axis"`) only when the label is missing or ambiguous, see `measure_reason`.
 

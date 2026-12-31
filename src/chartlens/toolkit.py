@@ -14,7 +14,8 @@ here) instead of returning None; D records it as `not_found:<step>`.
                                                           used when the label is missing or ambiguous
 
 The `read_text` result may carry `.layout.bars` (each with `.color`) and `.settings`.
-D uses them to skip `get_color` when all bars share one color.
+D uses them to skip `get_color` when all bars share one color. It compares the `role`
+("category" or "legend") and `text` of each row with the keywords to detect swapped ones.
 
 Return values are logged in D's trace: give them a `to_dict()` or make them dataclasses.
 """

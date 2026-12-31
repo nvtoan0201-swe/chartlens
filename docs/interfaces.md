@@ -90,6 +90,10 @@ the value edge. For a horizontal chart use x. Preserve the sign of negative bars
 D calls `get_color` only if the bars have more than one color. On single-series
 charts it passes `None`, even if the model names a series.
 
+D swaps the two keywords if the series is an axis label and the category is not.
+With several bar colors the category must also be in the legend. The trace records
+this in `keywords_swapped`, and `keywords` keeps the original reply.
+
 Record the label status, the source of the final value and the reason for
 interpolation. Count each tool that ran and failed once. Keep rejected
 requests separate from executed calls.

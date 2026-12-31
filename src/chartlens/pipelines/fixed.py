@@ -4,6 +4,7 @@ Qwen extracts keywords once, then the toolkit functions run in a fixed order:
 read text -> legend color -> locate bar -> read the printed label.
 The legend color step is skipped when all bars in the image share one color (single series),
 whatever series name Qwen returned: such charts may have no legend.
+If the printed labels show that Qwen put the two keywords in each other's field, they are swapped.
 The value is measured along the axis only when the label is missing or ambiguous.
 No retries and no fallback to A: a failing step ends the question with
 stop_reason `not_found:<step>`, `not_implemented:<step>` or `tool_error:<step>`.
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import unicodedata
 from pathlib import Path
 
 from PIL import Image
@@ -55,6 +57,9 @@ class FixedPipeline:
             trace["ocr"] = _jsonable(ocr)
 
             trace["bar_colors"] = _bar_colors(ocr)
+            trace["keywords_swapped"] = _swapped(keywords, ocr, trace["bar_colors"])
+            if trace["keywords_swapped"]:  # trace["keywords"] keeps the reply of the model
+                keywords = {"series": keywords["category"], "category": keywords["series"]}
             color = None
             if keywords["series"] is not None and trace["bar_colors"] != 1:
                 color = self._run(trace, "get_color", image, ocr, keywords["series"],
@@ -139,6 +144,26 @@ def _bar_colors(ocr) -> int | None:
         if all(math.dist(bar.color, c) > ocr.settings["color_distance"] for c in colors):
             colors.append(bar.color)
     return len(colors)
+
+
+def _swapped(keywords: dict, ocr, bar_colors: int | None) -> bool:
+    """True if the series is an axis label and the category is not. With several bar colors
+    the category must also be in the legend. Anything less clear is left to fail as it is."""
+    if keywords["series"] is None:
+        return False
+    series, category = _plain(keywords["series"]), _plain(keywords["category"])
+    axis, legend = ([_plain(row["text"]) for row in ocr if row.get("role") == role]
+                    for role in ("category", "legend"))
+    # The toolkit also accepts "Tháng 1" for the label "Doanh số tháng 1".
+    if axis.count(series) != 1 or any(f" {text}".endswith(f" {category}") for text in axis):
+        return False
+    return bar_colors == 1 or legend.count(category) == 1
+
+
+def _plain(text) -> str:
+    """Lower case without Vietnamese marks, which OCR often misses."""
+    text = unicodedata.normalize("NFD", str(text).casefold().replace("đ", "d"))
+    return " ".join("".join(c for c in text if not unicodedata.combining(c)).split())
 
 
 def _check_number(value) -> None:
