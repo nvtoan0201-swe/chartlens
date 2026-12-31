@@ -13,6 +13,9 @@ here) instead of returning None; D records it as `not_found:<step>`.
     measure_value(image, ocr, bar) -> float               value at the bar end from axis ticks,
                                                           used when the label is missing or ambiguous
 
+The `read_text` result may carry `.layout.bars` (each with `.color`) and `.settings`.
+D uses them to skip `get_color` when all bars share one color.
+
 Return values are logged in D's trace: give them a `to_dict()` or make them dataclasses.
 """
 
