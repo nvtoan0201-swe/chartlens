@@ -198,18 +198,38 @@ if ($LASTEXITCODE -ne 0) { throw 'R3 verification failed' }
 $inputs = @("data.questions=$dev/questions.runner.jsonl", "data.image_root=$dev/images")
 & $py -m chartlens.smoke
 if ($LASTEXITCODE -ne 0) { throw 'Server check failed' }
-& $py -m chartlens.run --pipeline C --split dev --limit 1 --run-name C_R3_dev_probe_01 --set @inputs
+& $py -m chartlens.run --pipeline C --split dev --limit 1 --run-name C_R3_dev_probe_02 --set @inputs
 if ($LASTEXITCODE -ne 0) { throw 'C probe interrupted' }
-& $py -m chartlens.run --pipeline B --split dev --limit 1 --run-name B_R3_dev_probe_01 --set @inputs
+& $py -m chartlens.run --pipeline B --split dev --limit 1 --run-name B_R3_dev_probe_02 --set @inputs
 if ($LASTEXITCODE -ne 0) { throw 'B probe interrupted' }
 ```
 
 The [TV1 dev stages](docs/tv1.md) use balanced prefixes of 12, 30 and 60 questions.
-Start each stage with fresh run names, such as `C_R3_dev12_01` and `B_R3_dev12_01`.
+Start each stage with fresh run names, such as `C_R3_dev12_02` and `B_R3_dev12_02`.
 Use `--limit 12` or `--limit 30` for the pilots and omit the limit for all 60.
 On resume, the limit counts only new questions. If the server disconnects,
 the runner leaves the interrupted ID pending. For a pilot, subtract the number
 of saved rows from the stage size before resuming each pipeline.
+
+### Colab check for B and C on 12 dev images
+
+Use the client [notebook](notebooks/chartlens_colab.ipynb) with the updated
+`main` checkout. After connecting to the server and loading
+`samples, COMMON = load_split('dev')`, run the following in a new cell.
+The existing A/D cells run different pipelines. Start with unused run names.
+
+```python
+!python -m chartlens.run --pipeline B --split dev --limit 12 --run-name B_R3_dev12_02 {COMMON}
+!python -m chartlens.run --pipeline C --split dev --limit 12 --run-name C_R3_dev12_02 {COMMON}
+!python -m chartlens.agent_errors "{RUNS}/B_R3_dev12_02/predictions.jsonl"
+!python -m chartlens.agent_errors "{RUNS}/C_R3_dev12_02/predictions.jsonl"
+```
+
+Check that both files cover the same first 12 IDs. Compare `stop_reasons`,
+`json_rejections` and `normalized_trailing_period` with the raw replies before
+moving to 30 images. These summaries do not measure answer accuracy.
+
+### Crop and zoom
 
 Each question starts with image 0 and a fresh conversation. Example sequence of model replies,
 one JSON object per turn:
@@ -229,6 +249,15 @@ The `agent` settings in `configs/default.yaml` are provisional. Every model call
 including retries. A valid numeric answer on the final turn counts. The wall-clock timeout is
 checked between steps. It cannot interrupt an in-flight request, but a late answer is discarded.
 Use a new run name for changes to the prompt, code, inputs or limits.
+
+### One action per turn
+
+Both agents now show each JSON example on its own line and ask the model to stop
+after one object. With `agent.allow_trailing_period=true`, the parser removes
+one period immediately after the closing brace and validates the entire remaining
+reply. It never chooses between multiple objects or executes a partial reply.
+Extra output costs a turn and gets explicit feedback if a turn remains.
+Use fresh runs for both agents on the same dev IDs. Preserve earlier runs.
 
 ### TV3 requests in B
 
@@ -265,11 +294,17 @@ Run this against one B or C predictions file. The command prints aggregate JSON,
 leaves the file unchanged and needs neither labels nor a model server.
 
 ```bash
-python -m chartlens.agent_errors runs/C_R3_dev_probe_01/predictions.jsonl
-python -m chartlens.agent_errors runs/B_R3_dev_probe_01/predictions.jsonl
+python -m chartlens.agent_errors runs/C_R3_dev_probe_02/predictions.jsonl
+python -m chartlens.agent_errors runs/B_R3_dev_probe_02/predictions.jsonl
 ```
 
 Each rate includes its count and denominator. A zero denominator gives `null`.
+`invalid_json` measures syntax errors in the original model text, including
+replies recovered by removing one period. `normalized_trailing_period` counts
+validated recoveries marked in the trace. `json_rejections` counts turns
+rejected at JSON decoding, including duplicate keys. These rates overlap.
+For example, a forbidden tool followed by a period counts as both a raw syntax
+error and a forbidden action. It never counts as an executed tool.
 Syntax errors, invalid fields (including duplicate keys and invalid parameters)
 and forbidden actions use all received replies, including retries. A failed
 model call without a reply is counted separately. Rejected tool requests
@@ -334,7 +369,8 @@ Each line of `predictions.jsonl` looks like this:
 - **Start over:** use a new `--run-name`.
 - A run will not resume if `model` or `seed` changed. B/C also check `agent` and `data`.
   B checks `toolkit` and `vision`. Before calling the shared runner, the B/C CLI
-  checks `agent_pipeline.txt` and any existing prediction rows. The marker keeps
+  checks `agent_pipeline.txt` and any existing prediction rows. To resume, keep
+  the original config snapshot and one record per unique `qid`. The marker keeps
   pipeline identity separate from the common config snapshot.
 
 ## Shared model server

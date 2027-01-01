@@ -78,6 +78,8 @@ class CropZoomAgent:
         timeout = limits["timeout_s"]
         if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("invalid agent.timeout_s")
+        if type(limits.get("allow_trailing_period", False)) is not bool:
+            raise ValueError("invalid agent.allow_trailing_period")
         self.model = model
         self.limits = limits
         self.artifact_dir = Path(artifact_dir) if artifact_dir else None
@@ -123,7 +125,7 @@ class CropZoomAgent:
                 return {**result, "stop_reason": "timeout"}
             remaining = budget - index
             hint = "Last turn. Answer now." if remaining == 1 else f"{remaining} turns left."
-            message = _message(f"{observation}\n{hint}", pending_view)
+            message = _message(f"{observation}\n{hint}\n{prompts.AGENT_REPLY}", pending_view)
             # Limit each request to the original and the latest view. Keep textual
             # history and all local views so earlier image IDs can still be selected.
             if pending_view is not None and index > 0:
@@ -138,6 +140,9 @@ class CropZoomAgent:
             result["num_model_calls"] += 1
             try:
                 raw = self.model.chat(messages)
+                if not isinstance(raw, str):
+                    raise TypeError("Expected a text reply from the model")
+                raw.encode("utf-8")  # Check that the raw reply can be recorded.
             except ServerUnavailable:
                 raise  # Let TV2 stop and resume this ID after the server is back.
             except Exception as exc:
@@ -154,12 +159,14 @@ class CropZoomAgent:
                 turn["status"] = "timeout"
                 return {**result, "stop_reason": "timeout"}
 
-            messages.append({"role": "assistant", "content": raw})
             observation, new_view = self._step(raw, turn, views, vision)
             if turn["executed"]:
                 result["num_tool_calls"] += 1
             if turn["status"] == "answered":
                 return {**result, "prediction": float(turn["command"]["value"]), "stop_reason": "answered"}
+            # Keep the original reply in the trace, but avoid demonstrating a stray period again.
+            history = json.dumps(turn["command"], ensure_ascii=False) if "normalization" in turn else raw
+            messages.append({"role": "assistant", "content": history})
             if new_view is not None:
                 image_id = len(views)
                 views.append(new_view)
@@ -176,10 +183,22 @@ class CropZoomAgent:
     def _step(self, raw: str, turn: dict, views: list[View],
               vision: VisionState | None) -> tuple[str, View | None]:
         """Classify malformed JSON, invalid arguments, denials and execution errors separately."""
+        text = raw.rstrip(" \t\r\n")
+        trailing_period = self.limits.get("allow_trailing_period", False) and text.endswith("}.")
+        if trailing_period:
+            text = text[:-1]
         try:
-            command = json.loads(raw, object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
-        except (ValueError, RecursionError):
+            command = json.loads(text, object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
+            if "\\u" in text:
+                # JSON can decode a lone surrogate that would break the UTF-8 trace writer.
+                json.dumps(command, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError:
+            turn["status"] = "invalid_action"
+            return "Invalid Unicode escape. Use the original chart text.", None
+        except (ValueError, RecursionError) as exc:
             turn["status"] = "invalid_json"
+            if isinstance(exc, json.JSONDecodeError) and exc.msg == "Extra data":
+                return "Extra output after JSON. Nothing ran. Choose one answer or one tool, never both.", None
             return "Invalid JSON. Return one JSON object with unique keys.", None
 
         action = command.get("action") if isinstance(command, dict) else None
@@ -195,6 +214,8 @@ class CropZoomAgent:
             return str(exc), None
 
         turn["command"] = command
+        if trailing_period:
+            turn["normalization"] = "trailing_period"
         if command["action"] == "answer":
             turn["status"] = "answered"
             return "", None

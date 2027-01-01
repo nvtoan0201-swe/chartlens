@@ -38,6 +38,7 @@ server:                       # url from env CHARTLENS_URL (or set here), token 
 toolkit: chartlens.tools      # B uses docs/tv3.md, D uses src/chartlens/toolkit.py
 
 agent:                        # shared development limits for B and C
+  allow_trailing_period: true # accept one period immediately after a validated JSON object
   max_turns: 6                # includes invalid responses and the final answer
   timeout_s: 300              # wall-clock budget per question, checked between steps
   max_zoom: 4                 # integer magnification per zoom

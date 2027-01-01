@@ -32,10 +32,18 @@ def _check_agent_run(path: Path, name: str, cfg: dict) -> None:
     if marker.exists():
         owners.add(marker.read_text(encoding="utf-8").strip())
     if predictions.exists():
-        owners.update(row.get("config") for _, row in read_rows(predictions))
+        # The runner skips saved qids. An id-only or duplicate row cannot resume safely.
+        seen = set()
+        for qid, row in read_rows(predictions):
+            if row.get("qid") != qid or qid in seen:
+                raise SystemExit(f"{path}: missing or duplicate qid {qid!r}, use a new --run-name.")
+            seen.add(qid)
+            owners.add(row.get("config"))
     if owners and owners != {name}:
         raise SystemExit(f"{path}: different pipeline, use a new --run-name for {name}.")
     snapshot = path / "config.yaml"
+    if owners and not snapshot.exists():
+        raise SystemExit(f"{path}: missing config snapshot, use a new --run-name.")
     if snapshot.exists():
         if not owners:
             raise SystemExit(f"{path}: unknown pipeline, use a new --run-name.")
