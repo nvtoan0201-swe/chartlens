@@ -52,6 +52,19 @@ def test_report_counts_actual_retries_and_executions(samples, tmp_path, capsys):
     assert report["stop_reasons"] == {"answered": 1, "timeout": 1, "max_turns": 1}
 
 
+def test_raw_json_errors_include_recovered_periods_and_distinguish_rejections(samples, tmp_path):
+    answer = '{"action":"answer","value":0}'
+    row = scripted_row(samples[0], answer + answer, answer + ".")
+    path = tmp_path / "predictions.jsonl"
+    write_jsonl(path, [row])
+    report = summarize(path)
+    assert report["invalid_json"] == {"count": 2, "total": 2, "rate": 1.0}
+    assert report["normalized_trailing_period"]["count"] == 1
+    assert report["json_rejections"]["count"] == 1
+    assert report["retry_turns"] == 1
+    assert report["stop_reasons"] == {"answered": 1}
+
+
 def test_no_reply_or_tools_has_no_rate(samples, tmp_path):
     path = tmp_path / "predictions.jsonl"
     write_jsonl(path, [scripted_row(samples[0], TimeoutError())])

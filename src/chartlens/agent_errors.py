@@ -73,6 +73,8 @@ def summarize(path):
             raw = turn.get("raw_output")
             if raw is not None:
                 replies += 1
+                errors["json_rejections"] += status == "invalid_json"
+                errors["normalized_trailing_period"] += turn.get("normalization") == "trailing_period"
                 error = _reply_error(raw, status)
                 if error:
                     errors[error] += 1
@@ -89,6 +91,8 @@ def summarize(path):
         "questions": len(seen), "stop_reasons": dict(stops),
         "model_calls": calls, "calls_without_reply": calls - replies,
         "invalid_json": _rate(errors["syntax"], replies),
+        "json_rejections": _rate(errors["json_rejections"], replies),
+        "normalized_trailing_period": _rate(errors["normalized_trailing_period"], replies),
         "invalid_fields": _rate(errors["schema"], replies),
         "forbidden_actions": _rate(errors["forbidden"], replies),
         "rejected_tool_requests": rejected,

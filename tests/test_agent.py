@@ -105,11 +105,24 @@ def test_mapping_to_original():
     assert nested.to_original(10, 10) == (120, 60)
 
 
+def test_strict_mode_and_multiple_commands_cannot_bypass_turn_limit(samples, tmp_path):
+    strict = make_agent(ScriptedModel(ANSWER + "."), tmp_path, max_turns=1, allow_trailing_period=False)
+    multiple = make_agent(ScriptedModel(ANSWER + CROP), tmp_path, max_turns=1)
+    for agent in (strict, multiple):
+        row = agent(samples[0])
+        assert row["prediction"] is None and row["stop_reason"] == "max_turns"
+        assert row["num_model_calls"] == 1 and row["num_tool_calls"] == 0
+
+
 @pytest.mark.parametrize("reply, status", [
     ("6.2", "invalid_action"),
     ("[1, 2]", "invalid_action"),
     ("not json", "invalid_json"),
     ('{"action":"answer","value":1,"value":2}', "invalid_json"),
+    ('{"action":"answer","value":1,"value":2}.', "invalid_json"),
+    ('{"action":"answer","value":true}.', "invalid_action"),
+    ('{"action":"read_text","image_id":0}.', "forbidden"),
+    ('{"action":"crop","image_id":0,"box":[0,0,33,10]}.', "invalid_action"),
     ('{"action":"answer","value":NaN}', "invalid_json"),
     ('{"action":"answer","value":1e999}', "invalid_action"),
     ('{"action":"answer","value":true}', "invalid_action"),

@@ -52,6 +52,59 @@ def check_calls(row, models, tools, config="B"):
     assert audit_calls(row, config) == (models, tools, None)
 
 
+@pytest.mark.parametrize("config", ["B", "C"])
+def test_single_period_preserves_raw_reply_and_validates_each_action(setup_b, samples, tmp_path, config):
+    cfg, _ = setup_b
+    cfg["agent"]["max_turns"] = 2
+    answer = '{"action":"answer","value":550.0}.'
+    model = ScriptedModel(CROP + ".", answer)
+    row = build_pipeline(config, model, cfg, tmp_path)(samples[0])
+    assert row["prediction"] == 550.0 and row["raw_output"] == answer
+    turns = row["trace"]["turns"]
+    assert [t["raw_output"] for t in turns] == [CROP + ".", answer]
+    assert all(t["normalization"] == "trailing_period" for t in turns)
+    assert json.loads(model.requests[1][1]["content"]) == json.loads(CROP)
+    check_calls(row, 2, 1, config)
+
+
+@pytest.mark.parametrize("config", ["B", "C"])
+@pytest.mark.parametrize("bad", [ANSWER + "\n" + CROP, CROP + ANSWER, ANSWER + "." + CROP,
+                                 ANSWER + "..", ANSWER + " done.", ANSWER + '{"action":'])
+def test_extra_output_requires_a_new_turn(setup_b, samples, tmp_path, config, bad):
+    cfg, tools = setup_b
+    cfg["agent"]["max_turns"] = 2
+    model = ScriptedModel(bad, '{"action":"answer","value":0}')
+    row = build_pipeline(config, model, cfg, tmp_path)(samples[0])
+    first = row["trace"]["turns"][0]
+    assert first["status"] == "invalid_json" and first["raw_output"] == bad
+    assert "Extra output" in model.requests[1][-1]["content"][-1]["text"]
+    assert "normalization" not in first and not tools.mock_calls
+    assert row["prediction"] == 0
+    check_calls(row, 2, 0, config)
+
+
+@pytest.mark.parametrize("config", ["B", "C"])
+def test_prompt_shows_one_valid_object_per_example(setup_b, samples, tmp_path, config):
+    cfg, _ = setup_b
+    model = ScriptedModel(ANSWER)
+    build_pipeline(config, model, cfg, tmp_path)(samples[0])
+    prompt = model.requests[0][0]["content"][-1]["text"]
+    actions = {json.loads(line)["action"] for line in prompt.splitlines() if line.startswith("{")}
+    expected = {"crop", "zoom", "answer"}
+    if config == "B":
+        expected.update({"read_text", "get_color", "locate_bar", "read_value_label", "measure_value"})
+    assert actions == expected
+
+
+def test_ocr_with_period_runs_once_and_preserves_permissions(setup_b, samples, tmp_path):
+    cfg, tools = setup_b
+    for name, count in (("C", 0), ("B", 1)):
+        model = ScriptedModel(OCR + ".\n", ANSWER)
+        row = build_pipeline(name, model, cfg, tmp_path)(samples[0])
+        assert tools.read_text.call_count == count
+        check_calls(row, 2, count, name)
+
+
 def test_crop_ocr_answer(setup_b, samples, tmp_path):
     cfg, tools = setup_b
     model = ScriptedModel(CROP, '{"action":"read_text","image_id":1}', ANSWER)
