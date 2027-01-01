@@ -211,6 +211,26 @@ On resume, the limit counts only new questions. If the server disconnects,
 the runner leaves the interrupted ID pending. For a pilot, subtract the number
 of saved rows from the stage size before resuming each pipeline.
 
+### Colab check for B and C on 12 dev images
+
+Use the client [notebook](notebooks/chartlens_colab.ipynb) with the updated
+`main` checkout. After connecting to the server and loading
+`samples, COMMON = load_split('dev')`, run the following in a new cell.
+The existing A/D cells run different pipelines. Start with unused run names.
+
+```python
+!python -m chartlens.run --pipeline B --split dev --limit 12 --run-name B_R3_dev12_02 {COMMON}
+!python -m chartlens.run --pipeline C --split dev --limit 12 --run-name C_R3_dev12_02 {COMMON}
+!python -m chartlens.agent_errors "{RUNS}/B_R3_dev12_02/predictions.jsonl"
+!python -m chartlens.agent_errors "{RUNS}/C_R3_dev12_02/predictions.jsonl"
+```
+
+Check that both files cover the same first 12 IDs. Compare `stop_reasons`,
+`json_rejections` and `normalized_trailing_period` with the raw replies before
+moving to 30 images. These summaries do not measure answer accuracy.
+
+### Crop and zoom
+
 Each question starts with image 0 and a fresh conversation. Example sequence of model replies,
 one JSON object per turn:
 
@@ -283,6 +303,8 @@ Each rate includes its count and denominator. A zero denominator gives `null`.
 replies recovered by removing one period. `normalized_trailing_period` counts
 validated recoveries marked in the trace. `json_rejections` counts turns
 rejected at JSON decoding, including duplicate keys. These rates overlap.
+For example, a forbidden tool followed by a period counts as both a raw syntax
+error and a forbidden action. It never counts as an executed tool.
 Syntax errors, invalid fields (including duplicate keys and invalid parameters)
 and forbidden actions use all received replies, including retries. A failed
 model call without a reply is counted separately. Rejected tool requests
@@ -347,7 +369,8 @@ Each line of `predictions.jsonl` looks like this:
 - **Start over:** use a new `--run-name`.
 - A run will not resume if `model` or `seed` changed. B/C also check `agent` and `data`.
   B checks `toolkit` and `vision`. Before calling the shared runner, the B/C CLI
-  checks `agent_pipeline.txt` and any existing prediction rows. The marker keeps
+  checks `agent_pipeline.txt` and any existing prediction rows. To resume, keep
+  the original config snapshot and one record per unique `qid`. The marker keeps
   pipeline identity separate from the common config snapshot.
 
 ## Shared model server

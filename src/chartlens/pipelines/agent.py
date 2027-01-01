@@ -140,6 +140,9 @@ class CropZoomAgent:
             result["num_model_calls"] += 1
             try:
                 raw = self.model.chat(messages)
+                if not isinstance(raw, str):
+                    raise TypeError("Expected a text reply from the model")
+                raw.encode("utf-8")  # Check that the raw reply can be recorded.
             except ServerUnavailable:
                 raise  # Let TV2 stop and resume this ID after the server is back.
             except Exception as exc:
@@ -186,6 +189,12 @@ class CropZoomAgent:
             text = text[:-1]
         try:
             command = json.loads(text, object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
+            if "\\u" in text:
+                # JSON can decode a lone surrogate that would break the UTF-8 trace writer.
+                json.dumps(command, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError:
+            turn["status"] = "invalid_action"
+            return "Invalid Unicode escape. Use the original chart text.", None
         except (ValueError, RecursionError) as exc:
             turn["status"] = "invalid_json"
             if isinstance(exc, json.JSONDecodeError) and exc.msg == "Extra data":

@@ -19,17 +19,12 @@ def _rate(count, total):
     return {"count": count, "total": total, "rate": count / total if total else None}
 
 
-def _reply_error(raw, status):
-    # The agent rejects duplicate keys. They parse as JSON but violate our schema.
+def _invalid_syntax(raw):
     try:
         json.loads(raw, parse_constant=_invalid_constant)
     except (ValueError, RecursionError):
-        return "syntax"
-    if status in ("invalid_json", "invalid_action"):
-        return "schema"
-    if status == "forbidden":
-        return "forbidden"
-    return None
+        return True
+    return False
 
 
 def summarize(path):
@@ -75,9 +70,12 @@ def summarize(path):
                 replies += 1
                 errors["json_rejections"] += status == "invalid_json"
                 errors["normalized_trailing_period"] += turn.get("normalization") == "trailing_period"
-                error = _reply_error(raw, status)
-                if error:
-                    errors[error] += 1
+                # Raw syntax and action validation can both fail on the same reply.
+                syntax = _invalid_syntax(raw)
+                errors["syntax"] += syntax
+                errors["forbidden"] += status == "forbidden"
+                # Duplicate keys parse as JSON but violate the command schema.
+                errors["schema"] += status == "invalid_action" or (status == "invalid_json" and not syntax)
             if index + 1 < len(turns) and status in RETRYABLE:
                 repairs += 1
         if tools != executions_in_row:

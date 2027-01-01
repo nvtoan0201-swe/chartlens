@@ -120,6 +120,22 @@ def test_crop_ocr_answer(setup_b, samples, tmp_path):
     check_calls(row, 3, 2)
 
 
+def test_unpaired_unicode_escape_does_not_corrupt_jsonl_or_reach_tools(setup_b, samples, tmp_path):
+    cfg, tools = setup_b
+    malformed = r'{"action":"\ud800"}'
+    bad_series = r'{"action":"get_color","series":"\udc00"}.'
+    good_series = r'{"action":"get_color","series":"S\u00e1ch"}.'
+    model = ScriptedModel(malformed, OCR, bad_series, good_series, ANSWER)
+    run_pipeline(build_pipeline("B", model, cfg, tmp_path), "B", samples[:1], tmp_path)
+    row, = read_jsonl(tmp_path / "predictions.jsonl")
+    turns = row["trace"]["turns"]
+    assert turns[0]["raw_output"] == malformed and turns[2]["raw_output"] == bad_series
+    assert not turns[0]["executed"] and not turns[2]["executed"]
+    assert tools.get_color.call_count == 1 and tools.get_color.call_args.args[2] == "Sách"
+    assert row["stop_reason"] == "answered"
+    check_calls(row, 5, 2)
+
+
 @pytest.mark.parametrize("config", ["B", "C"])
 def test_answer_immediately(setup_b, samples, tmp_path, config):
     cfg, tools = setup_b
@@ -386,3 +402,23 @@ def test_cli_refuses_legacy_c_directory_without_marker(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="different pipeline"):
         run.main(["--pipeline", "B", "--run-name", str(tmp_path)])
     assert [p.name for p in tmp_path.iterdir()] == ["predictions.jsonl"]
+
+
+@pytest.mark.parametrize("issue", ["missing_snapshot", "old_parser", "duplicate", "id_only"])
+def test_cli_rejects_incompatible_agent_logs_before_writing(tmp_path, monkeypatch, issue):
+    import yaml
+
+    cfg = load_config("configs/default.yaml")
+    if issue == "old_parser":
+        del cfg["agent"]["allow_trailing_period"]
+    if issue != "missing_snapshot":
+        (tmp_path / "config.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    row = {"config": "B", "id": "q0"}
+    if issue != "id_only":
+        row["qid"] = "q0"
+    write_jsonl(tmp_path / "predictions.jsonl", [row, row] if issue == "duplicate" else [row])
+    monkeypatch.setattr(run, "load_model", lambda cfg: pytest.fail("premature model load"))
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(SystemExit, match="new --run-name"):
+        run.main(["--pipeline", "B", "--run-name", str(tmp_path)])
+    assert before == {p.name: p.read_bytes() for p in tmp_path.iterdir()}

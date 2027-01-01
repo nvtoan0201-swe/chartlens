@@ -176,7 +176,8 @@ def test_pixel_limit_and_failed_execution(samples, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("error, reason", [
-    (TimeoutError(), "timeout"), (OutOfMemoryError(), "oom"), (RuntimeError(), "model_error")
+    (TimeoutError(), "timeout"), (OutOfMemoryError(), "oom"), (RuntimeError(), "model_error"),
+    (None, "model_error"), ({"action": "answer"}, "model_error"), ("\ud800", "model_error"),
 ])
 def test_failed_chat_preserves_trace(samples, tmp_path, error, reason):
     out = make_agent(ScriptedModel(CROP, error), tmp_path)(samples[0])

@@ -72,6 +72,18 @@ def test_no_reply_or_tools_has_no_rate(samples, tmp_path):
     assert report["invalid_json"] == report["tool_failures"] == {"count": 0, "total": 0, "rate": None}
 
 
+def test_period_does_not_hide_forbidden_or_invalid_actions(samples, tmp_path):
+    row = scripted_row(samples[0], '{"action":"read_text","image_id":0}.',
+                       '{"action":"answer","value":true}.', '{"action":"answer","value":0}')
+    path = tmp_path / "predictions.jsonl"
+    write_jsonl(path, [row])
+    report = summarize(path)
+    assert report["invalid_json"]["count"] == 2
+    assert report["json_rejections"]["count"] == report["normalized_trailing_period"]["count"] == 0
+    assert report["forbidden_actions"]["count"] == report["invalid_fields"]["count"] == 1
+    assert report["rejected_tool_requests"] == 1 and report["tool_failures"]["total"] == 0
+
+
 @pytest.mark.parametrize("issue", ["duplicate", "config", "model", "tool", "flag", "disallowed"])
 def test_report_rejects_unverified_counts(samples, tmp_path, issue):
     row = scripted_row(samples[0], '{"action":"zoom","image_id":0,"factor":2}')
